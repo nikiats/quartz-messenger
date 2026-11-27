@@ -1,3 +1,5 @@
+// wsevent определяет события, которые передаются от мессенджера
+// к пользователю. Могут быть запрашиваемыми (observed.go) и незапрашиваемыми (global.go)
 package wsevent
 
 import (
@@ -5,8 +7,6 @@ import (
 
 	"github.com/google/uuid"
 )
-
-// события, приходящие пользователю независимо от его требований
 
 type ReceiveMessage struct {
 	ChatID    int64     `json:"chatId,string"`

@@ -1,3 +1,5 @@
+// bus определяет типы данных,
+// передаваемые через NATS и функции для получения subject'ов
 package bus
 
 import "github.com/google/uuid"
