@@ -89,46 +89,39 @@ func (m *Maintainer) maintain(ctx context.Context) error {
 	return m.processGateways(ctx)
 }
 
-// processGateways проверяет у каждого шлюза, не прошло ли с
-// момента присутствия больше времени чем TTL присутствия.
-// Если это так, значит шлюз упал и необходимо выполнить очистку данных
-// о подключенных к нему пользователях.
+// processGateways очищает связи шлюзов, чей ключ присутствия истёк.
 func (m *Maintainer) processGateways(ctx context.Context) error {
 	gateways, err := m.rdb.SMembers(ctx, rediskey.GatewaysAll()).Result()
 	if err != nil {
 		return err
 	}
-	gatewaysTimeKeys := make([]string, 0, len(gateways))
-	for _, gatewayID := range gateways {
-		uuid := uuid.MustParse(gatewayID)
-		gatewaysTimeKeys = append(gatewaysTimeKeys, rediskey.GatewayTime(uuid))
+	pipe := m.rdb.Pipeline()
+	checks := make(map[uuid.UUID]*redis.IntCmd, len(gateways))
+	for _, rawID := range gateways {
+		gatewayID, err := uuid.Parse(rawID)
+		if err != nil {
+			slog.Error("invalid gateway ID", "id", rawID, "error", err)
+			continue
+		}
+		checks[gatewayID] = pipe.Exists(ctx, rediskey.GatewayTime(gatewayID))
 	}
 
-	presenceTimes, err := m.rdb.MGet(ctx, gatewaysTimeKeys...).Result()
-	for i, activeAt := range presenceTimes {
-		if activeAt == nil {
+	if _, err := pipe.Exec(ctx); err != nil {
+		return err
+	}
+	for gatewayID, check := range checks {
+		if check.Val() != 0 {
 			continue
 		}
-		activeAtParsed, err := time.Parse(rediskey.GatewayTimeLayout, activeAt.(string))
-		if err != nil {
-			slog.Error("failed to parse gateway active time", "error", err)
-			continue
-		}
-		gatewayID := gateways[i]
-		uuid := uuid.MustParse(gatewayID)
-		if time.Since(activeAtParsed) > m.gatewayPresenceTTL {
-			err := m.eraseGateway(ctx, uuid)
-			if err != nil {
-				slog.Error("failed to erase gateway", "error", err)
-			}
+		if err := m.eraseGateway(ctx, gatewayID); err != nil {
+			slog.Error("failed to erase gateway", "gateway", gatewayID, "error", err)
 		}
 	}
 	return nil
 }
 
 // eraseGateway очищает связи пользователей с указанным
-// шлюзом по его gatewayID, после чего удаляет запись о
-// активности шлюза.
+// шлюзом и удаляет его из общего списка после очистки.
 func (m *Maintainer) eraseGateway(ctx context.Context, gatewayID uuid.UUID) error {
 	gatewayUsersKey := rediskey.GatewayUsers(gatewayID)
 	users, err := m.rdb.SMembers(ctx, gatewayUsersKey).Result()
@@ -143,11 +136,6 @@ func (m *Maintainer) eraseGateway(ctx context.Context, gatewayID uuid.UUID) erro
 		}
 	}
 
-	gatewaysAllKey := rediskey.GatewaysAll()
-	if err := m.rdb.SRem(ctx, gatewaysAllKey, gatewayID.String()).Err(); err != nil {
-		return err
-	}
-
 	gatewayTimeKey := rediskey.GatewayTime(gatewayID)
 	if err := m.rdb.Del(ctx, gatewayTimeKey).Err(); err != nil {
 		return err
@@ -157,5 +145,5 @@ func (m *Maintainer) eraseGateway(ctx context.Context, gatewayID uuid.UUID) erro
 		return err
 	}
 
-	return nil
+	return m.rdb.SRem(ctx, rediskey.GatewaysAll(), gatewayID.String()).Err()
 }

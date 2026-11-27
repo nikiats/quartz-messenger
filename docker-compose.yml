@@ -80,40 +80,6 @@ services:
       timeout: 3s
       retries: 10
 
-  nui:
-    container_name: qm_nui
-    image: ghcr.io/nats-nui/nui:latest
-    profiles: [tools]
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:31311:31311"
-    depends_on:
-      nats:
-        condition: service_healthy
-
-  opensearch:
-    container_name: qm_opensearch
-    image: opensearchproject/opensearch:3
-    restart: unless-stopped
-    environment:
-      discovery.type: single-node
-      OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
-      DISABLE_SECURITY_PLUGIN: "true"
-      DISABLE_INSTALL_DEMO_CONFIG: "true"
-    ulimits:
-      memlock: { soft: -1, hard: -1 }
-      nofile: { soft: 65536, hard: 65536 }
-    ports:
-      - "127.0.0.1:9200:9200"
-    volumes:
-      - opensearch-data:/usr/share/opensearch/data
-    healthcheck:
-      test: ["CMD-SHELL", "curl -fs http://localhost:9200/_cluster/health > /dev/null"]
-      interval: 10s
-      timeout: 5s
-      retries: 30
-      start_period: 30s
-
   messenger:
     container_name: qm_messenger
     profiles: [app]
@@ -125,13 +91,13 @@ services:
     restart: unless-stopped
     environment:
       PUBLIC_HTTP_ADDR: ":8080"
-      POSTGRES_URL: postgres://quartz:${POSTGRES_PASSWORD:-quartz}@postgres:5432/quartz?sslmode=disable
       CASSANDRA_HOSTS: cassandra:9042
       CASSANDRA_KEYSPACE: quartz_messenger
       REDIS_ADDR: redis:6379
-      IDEMPOTENCY_TTL: ${IDEMPOTENCY_TTL:-24h}
       NATS_URL: nats://nats:4222
       OPENSEARCH_URL: http://opensearch:9200
+      POSTGRES_URL: postgres://quartz:${POSTGRES_PASSWORD:-quartz}@postgres:5432/quartz?sslmode=disable
+      IDEMPOTENCY_TTL: ${IDEMPOTENCY_TTL:-24h}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
       ACCESS_TTL: ${ACCESS_TTL:-15m}
       REFRESH_TTL: ${REFRESH_TTL:-168h}
@@ -149,8 +115,6 @@ services:
         condition: service_healthy
       nats:
         condition: service_healthy
-      opensearch:
-        condition: service_healthy
 
   gateway:
     container_name: qm_gateway
@@ -167,6 +131,7 @@ services:
       NATS_URL: nats://nats:4222
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
       ORIGIN_PATTERNS: ${ORIGIN_PATTERNS:-localhost}
+      GATEWAY_PRESENCE_TTL: ${GATEWAY_PRESENCE_TTL:-15s}
     depends_on:
       redis:
         condition: service_healthy
@@ -191,4 +156,3 @@ volumes:
   cassandra-data:
   redis-data:
   nats-data:
-  opensearch-data:

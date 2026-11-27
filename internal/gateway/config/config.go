@@ -8,5 +8,5 @@ type Config struct {
 	RedisAddress       string        `env:"REDIS_ADDR,notEmpty"`
 	JWTSecret          string        `env:"JWT_SECRET,notEmpty"`
 	OriginPatterns     []string      `env:"ORIGIN_PATTERNS,notEmpty" envSeparator:","`
-	GatewayPresenceTTL time.Duration `env:"GATEWAY_PRESENCE_TTL"`
+	GatewayPresenceTTL time.Duration `env:"GATEWAY_PRESENCE_TTL" envDefault:"15s"`
 }
