@@ -49,22 +49,6 @@ services:
       cassandra:
         condition: service_healthy
 
-  cassandra-web:
-    container_name: qm_cassandra_web
-    image: ipushc/cassandra-web:latest
-    restart: unless-stopped
-    environment:
-      HOST_PORT: ":80"
-      CASSANDRA_HOST: cassandra
-      CASSANDRA_PORT: 9042
-      CASSANDRA_USERNAME: cassandra
-      CASSANDRA_PASSWORD: cassandra
-    ports:
-      - "127.0.0.1:${CASSANDRA_WEB_PORT:-8090}:80"
-    depends_on:
-      cassandra:
-        condition: service_healthy
-
   redis:
     container_name: qm_redis
     image: redis:8-alpine
@@ -79,21 +63,6 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
-
-  redisinsight:
-    container_name: qm_redisinsight
-    image: redis/redisinsight:latest
-    profiles: [tools]
-    restart: unless-stopped
-    environment:
-      RI_REDIS_HOST: redis
-      RI_REDIS_PORT: 6379
-      RI_REDIS_ALIAS: quartz
-    ports:
-      - "127.0.0.1:5540:5540"
-    depends_on:
-      redis:
-        condition: service_healthy
 
   nats:
     container_name: qm_nats
@@ -144,20 +113,6 @@ services:
       timeout: 5s
       retries: 30
       start_period: 30s
-
-  opensearch-dashboards:
-    container_name: qm_opensearch_dashboards
-    image: opensearchproject/opensearch-dashboards:3
-    profiles: [tools]
-    restart: unless-stopped
-    environment:
-      OPENSEARCH_HOSTS: '["http://opensearch:9200"]'
-      DISABLE_SECURITY_DASHBOARDS_PLUGIN: "true"
-    ports:
-      - "127.0.0.1:5601:5601"
-    depends_on:
-      opensearch:
-        condition: service_healthy
 
   messenger:
     container_name: qm_messenger

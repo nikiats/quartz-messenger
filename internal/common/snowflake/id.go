@@ -34,7 +34,7 @@ end
 return 0
 `)
 
-var ErrNodeLost = errors.New("snowflake node ID lost (probably failed to prolong)")
+var ErrNodeLost = errors.New("snowflake node ID lost, need to acquire new")
 
 type Snowflake struct {
 	node  *snowflake.Node
