@@ -21,3 +21,6 @@ deploy/nginx.conf
 
 web/node_modules/
 web/dist/
+/AGENTS.md
+/opencode.jsonc
+.opencode/
