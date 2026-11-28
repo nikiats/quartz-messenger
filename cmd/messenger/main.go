@@ -1,3 +1,10 @@
+// main представляет точку входа для запуска
+// сервиса мессенджера.
+//
+// Сервис мессенджера содержит бизнес-логику мессенджера и
+// осуществляет все действия с сообщениями, чатами, пользователями и сессиями.
+//
+// Допускается параллельный запуск нескольких инстансов.
 package main
 
 import (
@@ -14,6 +21,7 @@ import (
 	"quartz/internal/messenger/config"
 	"quartz/internal/messenger/gateway"
 	"quartz/internal/messenger/repository/cassandra"
+	"quartz/internal/messenger/repository/opensearch"
 	"quartz/internal/messenger/repository/postgres"
 	redisrepository "quartz/internal/messenger/repository/redis"
 	public "quartz/internal/messenger/transport/http"
@@ -74,12 +82,16 @@ func run() error {
 	if err := rdb.Ping(ctx).Err(); err != nil {
 		return err
 	}
-
 	ids, err := snowflake.New(ctx, rdb)
 	if err != nil {
 		return err
 	}
 	defer ids.Close()
+	index, err := opensearch.New(cfg.OpenSearchURL)
+	if err != nil {
+		return err
+	}
+	defer index.Close()
 
 	gatewayClient := gateway.NewClient(nc, rdb, cfg.AccessTTL)
 
@@ -103,7 +115,8 @@ func run() error {
 	passwordParams := argon2id.Params(cfg.Argon2)
 	users := usecase.NewUsers(userRepository, &passwordParams)
 	chats := usecase.NewChats(messengerRepository, userRepository, idempotencyRepository, ids)
-	messages := usecase.NewMessages(messengerRepository, gatewayClient, idempotencyRepository, ids)
+
+	messages := usecase.NewMessages(messengerRepository, gatewayClient, idempotencyRepository, ids, index)
 
 	errs := make(chan error, 1)
 

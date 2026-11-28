@@ -25,8 +25,7 @@ services:
     restart: unless-stopped
     environment:
       CASSANDRA_CLUSTER_NAME: quartz
-      MAX_HEAP_SIZE: 1G
-      HEAP_NEWSIZE: 200M
+      MAX_HEAP_SIZE: 512M
     ports:
       - "127.0.0.1:9042:9042"
     volumes:
@@ -48,6 +47,25 @@ services:
     depends_on:
       cassandra:
         condition: service_healthy
+
+  opensearch:
+    image: opensearchproject/opensearch:3.10.1
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      DISABLE_SECURITY_PLUGIN: "true"
+    ports:
+      - "127.0.0.1:9200:9200"
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=3s"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
 
   redis:
     container_name: qm_redis
@@ -95,7 +113,7 @@ services:
       CASSANDRA_KEYSPACE: quartz_messenger
       REDIS_ADDR: redis:6379
       NATS_URL: nats://nats:4222
-      OPENSEARCH_URL: http://opensearch:9200
+      OPENSEARCH_URL: "${OPENSEARCH_URL:-http://opensearch:9200}"
       POSTGRES_URL: postgres://quartz:${POSTGRES_PASSWORD:-quartz}@postgres:5432/quartz?sslmode=disable
       IDEMPOTENCY_TTL: ${IDEMPOTENCY_TTL:-24h}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
@@ -154,5 +172,6 @@ services:
 volumes:
   postgres-data:
   cassandra-data:
+  opensearch-data:
   redis-data:
   nats-data:

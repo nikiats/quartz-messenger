@@ -7,6 +7,11 @@ import (
 	"github.com/google/uuid"
 )
 
+// MessengerRepository определяет методы работы с данными мессенджера,
+// не относящимися к административной части.
+//
+// Здесь содержатся методы, для реализации которых нужен минимальный
+// набор средств выполнения транзакций, что позволяет использовать NoSQL СУБД.
 type MessengerRepository interface {
 	GetMessage(ctx context.Context, chatID, messageID int64) (domain.Message, error)
 	GetMessages(ctx context.Context, chatID int64, query domain.MessageQuery) ([]domain.Message, error)
@@ -29,6 +34,7 @@ type MessengerRepository interface {
 	DeleteUserChats(ctx context.Context, chatID int64, userIDs []uuid.UUID) error
 }
 
+// UserRepository определяет методы хранилища пользователей.
 type UserRepository interface {
 	CreateUser(ctx context.Context, userID uuid.UUID, login, passwordHash string) error
 	GetUser(ctx context.Context, userID uuid.UUID) (domain.User, error)
@@ -40,12 +46,15 @@ type UserRepository interface {
 	CountActiveUsers(ctx context.Context, userIDs []uuid.UUID) (int, error)
 }
 
+// SessionRepository определяет методы хранилища сессий.
 type SessionRepository interface {
 	CreateSession(ctx context.Context, session domain.Session, refreshTokenHash string) error
 	RefreshSession(ctx context.Context, session domain.Session, oldHash, newHash string) error
 	RevokeSession(ctx context.Context, userID, sessionID uuid.UUID) error
 }
 
+// IdempotencyRepository определяет методы получения ID для работы с сущностями, исключающие
+// дублирование путем проверки совпадения ключей идемпотентности.
 type IdempotencyRepository interface {
 	MessageID(ctx context.Context, chatID int64, senderID, clientMessageID uuid.UUID, messageID int64) (int64, error)
 	ChatID(ctx context.Context, userID, clientRequestID uuid.UUID, chatID int64) (int64, error)

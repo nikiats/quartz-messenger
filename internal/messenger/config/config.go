@@ -5,6 +5,7 @@ import "time"
 type Config struct {
 	PublicAddr     string        `env:"PUBLIC_HTTP_ADDR,notEmpty"`
 	PostgresURL    string        `env:"POSTGRES_URL,notEmpty"`
+	OpenSearchURL  string        `env:"OPENSEARCH_URL,notEmpty"`
 	Cassandra      Cassandra     `envPrefix:"CASSANDRA_"`
 	JWTSecret      string        `env:"JWT_SECRET,notEmpty"`
 	AccessTTL      time.Duration `env:"ACCESS_TTL,notEmpty"`

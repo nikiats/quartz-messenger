@@ -10,27 +10,44 @@ import (
 	"github.com/google/uuid"
 )
 
+// Messages представляет набор методов для действий с сообщениями мессенджера.
 type Messages struct {
 	r           MessengerRepository
 	gateway     Gateway
 	idempotency IdempotencyRepository
 	ids         IDGenerator
+	indexer     MessageIndex
 }
 
+// NewMessages создает usecase.Messages для работы с сообщениями.
+//   - r: хранилище не административных сущностей;
+//   - gateway: клиент к шлюзам;
+//   - idempotency: получение идемпотентных ID;
+//   - ids: генератор уникальных ID;
+//   - indexer: поисковой индекс;
 func NewMessages(
 	r MessengerRepository,
 	gateway Gateway,
 	idempotency IdempotencyRepository,
 	ids IDGenerator,
+	indexer MessageIndex,
 ) *Messages {
 	return &Messages{
 		r:           r,
 		gateway:     gateway,
 		idempotency: idempotency,
 		ids:         ids,
+		indexer:     indexer,
 	}
 }
 
+// History для пользователя с userID подгружает сообщения чата с chatID по границам
+// и поисковому запросу, задаваемым в query.
+// Перед этим проверяет права пользователя читать данный чат.
+//
+// При отсутствии поискового запроса (пустая строка в query.Search),
+// выполняет простую загрузку сообщений из БД.
+// При наличии запроса, сообщения загружаются через поисковой индекс.
 func (m *Messages) History(
 	ctx context.Context,
 	userID uuid.UUID,
@@ -41,14 +58,15 @@ func (m *Messages) History(
 		return nil, false, err
 	}
 
+	getMessages := m.r.GetMessages
 	if query.Search != "" {
-		return nil, false, nil
+		getMessages = m.indexer.Search
 	}
 
 	limit := query.Limit
 	query.Limit = limit + 1
 
-	messages, err := m.r.GetMessages(ctx, chatID, query)
+	messages, err := getMessages(ctx, chatID, query)
 	if err != nil {
 		return nil, false, err
 	}
@@ -61,6 +79,11 @@ func (m *Messages) History(
 	return messages, hasMore, nil
 }
 
+// Send отправляет сообщение в чат с chatID от пользователя с senderID.
+// Для идемпотентности отправки ключом служит clientMessageID.
+// Перед отправкой выполняется проверка прав пользователя на отправку в данный чат.
+//
+// Возвращает объект, описывающий отправленное сообщение, содержащий ID и время отправки.
 func (m *Messages) Send(
 	ctx context.Context,
 	senderID uuid.UUID,
@@ -107,11 +130,16 @@ func (m *Messages) Send(
 		return domain.Message{}, err
 	}
 
-	go m.deliver(context.WithoutCancel(ctx), message)
+	// TODO: ограничение параллелизма, система воркеров для индексации
+	background := context.WithoutCancel(ctx)
+	go m.deliver(background, message)
+	go m.indexMessage(background, chatID, message.ID)
 
 	return message, nil
 }
 
+// deliver доставляет сообщение всем участникам чата, в который
+// оно было отправлено.
 func (m *Messages) deliver(ctx context.Context, message domain.Message) {
 	members, err := m.r.GetChatMembers(ctx, message.ChatID)
 	if err != nil {

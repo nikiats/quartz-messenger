@@ -139,5 +139,6 @@ func rowToMessage(row db.MessagesStruct) domain.Message {
 		SenderID: row.SenderId,
 		SentAt:   snowflake.Time(row.MessageId),
 		Content:  domain.MessageContent{Text: row.Content},
+		Deleted:  row.Deleted,
 	}
 }

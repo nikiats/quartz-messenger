@@ -19,6 +19,7 @@ type Message struct {
 	SenderID uuid.UUID
 	SentAt   time.Time
 	Content  MessageContent
+	Deleted  bool
 }
 
 // MessageQuery представляет набор правил
