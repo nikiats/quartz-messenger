@@ -8,7 +8,7 @@
 
   vars:
     quartz_dir: /opt/quartz
-    quartz_repo: https://github.com/nikiats/quartz-messenger.git
+    quartz_repo: /opt/quartz.bundle
     quartz_ref: develop
 
   tasks:

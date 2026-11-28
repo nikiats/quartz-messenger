@@ -18,6 +18,7 @@ go.work.sum
 docker-compose.override.yml
 
 deploy/nginx.conf
+/deploy/ansible/secrets.yml
 
 web/node_modules/
 web/dist/
