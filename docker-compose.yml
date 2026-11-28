@@ -49,6 +49,7 @@ services:
         condition: service_healthy
 
   opensearch:
+    container_name: qm_opensearch
     image: opensearchproject/opensearch:3.10.1
     restart: unless-stopped
     environment:

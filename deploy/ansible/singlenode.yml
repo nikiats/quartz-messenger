@@ -8,13 +8,12 @@
 
   vars:
     quartz_dir: /opt/quartz
-    quartz_repo: /opt/quartz.bundle
-    quartz_ref: develop
+    quartz_source: "{{ playbook_dir }}/../.."
 
   tasks:
-    - name: Установить Docker и Git
+    - name: Установить Docker и rsync
       ansible.builtin.apt:
-        name: [git, docker.io, docker-buildx, docker-compose-v2]
+        name: [rsync, docker.io, docker-buildx, docker-compose-v2]
         update_cache: true
         state: present
 
@@ -24,11 +23,15 @@
         state: started
         enabled: true
 
-    - name: Скачать репозиторий Quartz
-      ansible.builtin.git:
-        repo: "{{ quartz_repo }}"
-        version: "{{ quartz_ref }}"
-        dest: "{{ quartz_dir }}"
+    - name: Скопировать файлы Quartz
+      ansible.builtin.command:
+        argv:
+          - rsync
+          - -a
+          - --exclude=.git/
+          - "--exclude-from={{ quartz_source }}/.gitignore"
+          - "{{ quartz_source }}/"
+          - "{{ quartz_dir }}/"
 
     - name: Записать окружение Compose
       ansible.builtin.copy:
@@ -62,6 +65,7 @@
               ports: !reset []
 
             indexing:
+              container_name: qm_indexing
               profiles: [app]
               build:
                 context: .
@@ -82,6 +86,7 @@
                   condition: service_completed_successfully
 
             caddy:
+              container_name: qm_caddy
               profiles: [app]
               image: caddy:2-alpine
               restart: unless-stopped
