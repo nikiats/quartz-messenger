@@ -12,14 +12,19 @@ import (
 	"quartz/internal/api/bus"
 	"quartz/internal/api/wsevent"
 	"quartz/internal/common/rediskey"
+	"quartz/internal/messenger/domain"
 )
 
+// Client представляет методы работы со шлюзами:
+//   - Отправка сообщения всем указанным пользователям;
+//   - Уведомление шлюзов об истечении сессии пользователя.
 type Client struct {
 	nc         *nats.Conn
 	r          *redis.Client
 	revokedTTL time.Duration
 }
 
+// NewClient создает gateway.Client для работы со шлюзами.
 func NewClient(natsConn *nats.Conn, redis *redis.Client, revokedTTL time.Duration) *Client {
 	return &Client{
 		nc:         natsConn,
@@ -28,49 +33,26 @@ func NewClient(natsConn *nats.Conn, redis *redis.Client, revokedTTL time.Duratio
 	}
 }
 
-func (c *Client) dispatch(ctx context.Context, recipientIDs []uuid.UUID, event wsevent.WSEvent) error {
-	payload, err := json.Marshal(event)
-	if err != nil {
-		return err
-	}
-
-	pipe := c.r.Pipeline()
-	userGateways := make([]*redis.StringSliceCmd, len(recipientIDs))
-	for i, userID := range recipientIDs {
-		userGateways[i] = pipe.SMembers(ctx, rediskey.UserGateways(userID))
-	}
-	if _, err := pipe.Exec(ctx); err != nil {
-		return err
-	}
-
-	gatewayUsers := make(map[string][]uuid.UUID)
-	for i, userID := range recipientIDs {
-		for _, gateway := range userGateways[i].Val() {
-			gatewayUsers[gateway] = append(gatewayUsers[gateway], userID)
-		}
-	}
-
-	for gateway, userIDs := range gatewayUsers {
-		gatewayID, err := uuid.Parse(gateway)
-		if err != nil {
-			continue
-		}
-
-		subject := bus.SubjectGatewayDeliver(gatewayID)
-		msg := nats.NewMsg(subject)
-		msg.Data = payload
-		for _, userID := range userIDs {
-			msg.Header.Add(bus.HeaderRecipient, userID.String())
-		}
-
-		if err := c.nc.PublishMsg(msg); err != nil {
-			return err
-		}
-	}
-
-	return nil
+// DeliverMessage доставляет сообщение пользователям с ID из recipientIDs.
+// Не подтверждает успешность доставки сообщения пользователям.
+// При возникновении ошибки отправка адресатам прекращается.
+// Даже при возникновении ошибки некоторые пользователи могут получить сообщение.
+func (c *Client) DeliverMessage(ctx context.Context, recipientIDs []uuid.UUID, message domain.Message) error {
+	return c.dispatch(
+		ctx,
+		recipientIDs,
+		wsevent.NewReceiveMessage(
+			message.ChatID,
+			message.ID,
+			message.SenderID,
+			message.SentAt,
+			message.Content.Text,
+		),
+	)
 }
 
+// InvalidateSession передает всем шлюзам сообщение об аннулировании
+// сессии с указанным sessionID.
 func (c *Client) InvalidateSession(ctx context.Context, sessionID uuid.UUID) error {
 	if err := c.r.Set(ctx, rediskey.RevokedSession(sessionID), "1", c.revokedTTL).Err(); err != nil {
 		return err
