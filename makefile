@@ -4,7 +4,7 @@ gen:
 	go generate ./...
 
 cqlgen:
-	docker run --rm --network quartz_default -v "$(CURDIR)":/src -w /src golang:1.26-alpine \
+	docker run --rm --network quartz_network -v "$(CURDIR)":/src -w /src golang:1.26-alpine \
 		go tool schemagen -cluster=cassandra -keyspace=quartz_messenger -output=internal/messenger/repository/cassandra/db -pkgname=db
 
 build:

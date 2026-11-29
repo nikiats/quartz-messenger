@@ -170,6 +170,10 @@ services:
       - messenger
       - gateway
 
+networks:
+  default:
+    name: quartz_network
+
 volumes:
   postgres-data:
   cassandra-data:
