@@ -42,6 +42,7 @@
           POSTGRES_PASSWORD={{ quartz_postgres_password }}
           JWT_SECRET={{ quartz_jwt_secret }}
           ORIGIN_PATTERNS={{ quartz_domain }}
+          GATEWAY_PRESENCE_TTL={{ quartz_gateway_presence_ttl | default('30s') }}
           OPENSEARCH_URL=http://opensearch:9200
       no_log: true
 
