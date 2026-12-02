@@ -11,19 +11,24 @@
     quartz_source: "{{ playbook_dir }}/../.."
 
   tasks:
-    - name: Установить Docker и rsync
+    - name: Установлен rsync
       ansible.builtin.apt:
-        name: [rsync, docker.io, docker-buildx, docker-compose-v2]
+        name: [rsync]
         update_cache: true
         state: present
+      
+    - name: Установлен Docker
+      ansible.builtin.package:
+        name: docker
+        state: present
 
-    - name: Запустить Docker
+    - name: Активен сервис Docker
       ansible.builtin.service:
         name: docker
         state: started
         enabled: true
 
-    - name: Скопировать файлы Quartz
+    - name: Исходные файлы скопированы
       ansible.builtin.command:
         argv:
           - rsync
@@ -33,7 +38,7 @@
           - "{{ quartz_source }}/"
           - "{{ quartz_dir }}/"
 
-    - name: Записать окружение Compose
+    - name: Секреты переписаны в .ENV
       ansible.builtin.copy:
         dest: /etc/quartz.env
         owner: root
@@ -46,7 +51,7 @@
           OPENSEARCH_URL=http://opensearch:9200
       no_log: true
 
-    - name: Настройка прокси и создание индекса
+    - name: Docker Compose индексирование и прокси
       ansible.builtin.copy:
         dest: /etc/quartz-compose.yml
         mode: "0644"
@@ -101,7 +106,7 @@
           volumes:
             caddy-data:
 
-    - name: Сборка и запуск
+    - name: Сборка и запуск сервисов
       ansible.builtin.command:
         chdir: "{{ quartz_dir }}"
         argv:
