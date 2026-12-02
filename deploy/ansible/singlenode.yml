@@ -17,17 +17,6 @@
         update_cache: true
         state: present
       
-    - name: Установлен Docker
-      ansible.builtin.package:
-        name: docker
-        state: present
-
-    - name: Активен сервис Docker
-      ansible.builtin.service:
-        name: docker
-        state: started
-        enabled: true
-
     - name: Исходные файлы скопированы
       ansible.builtin.command:
         argv:

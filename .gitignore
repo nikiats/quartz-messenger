@@ -19,6 +19,7 @@ docker-compose.override.yml
 
 deploy/nginx.conf
 /deploy/ansible/secrets.yml
+/.ssh/
 
 web/node_modules/
 web/dist/
