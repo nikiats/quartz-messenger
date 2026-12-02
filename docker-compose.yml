@@ -157,12 +157,12 @@ services:
       nats:
         condition: service_healthy
 
-  web:
-    container_name: qm_web
+  nginx:
+    container_name: qm_nginx
     profiles: [app]
     build:
       context: .
-      dockerfile: deploy/web.Dockerfile
+      dockerfile: deploy/nginx.Dockerfile
     restart: unless-stopped
     ports:
       - "${WEB_PORT:-8000}:80"

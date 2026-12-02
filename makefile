@@ -1,4 +1,4 @@
-.PHONY: gen cqlgen build migrate-create web-dev infra-up up down cqlsh
+.PHONY: gen cqlgen build migrate-create infra-up up down cqlsh
 
 gen:
 	go generate ./...
@@ -12,9 +12,6 @@ build:
 
 migrate-create:
 	go run github.com/pressly/goose/v3/cmd/goose@v3.28.0 -dir migrations -s create $(name) sql
-
-web-dev:
-	cd web && npm run dev
 
 infra-up:
 	docker compose up -d
