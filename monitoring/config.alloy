@@ -1,0 +1,32 @@
+discovery.docker "quartz" {
+  host = "unix:///var/run/docker.sock"
+
+  filter {
+    name   = "name"
+    values = ["qm_"]
+  }
+}
+
+discovery.relabel "quartz" {
+  targets = []
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "service_name"
+  }
+}
+
+loki.source.docker "quartz" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.quartz.targets
+  relabel_rules = discovery.relabel.quartz.rules
+  labels        = {project = "quartz"}
+  forward_to    = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

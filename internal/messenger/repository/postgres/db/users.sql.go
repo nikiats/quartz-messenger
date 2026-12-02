@@ -13,9 +13,9 @@ import (
 
 const countActiveUsers = `-- name: CountActiveUsers :one
 SELECT count(*)
-  FROM users
- WHERE id = ANY($1::uuid[])
-   AND NOT suspended
+FROM users
+WHERE id = ANY($1::uuid[])
+AND NOT suspended
 `
 
 func (q *Queries) CountActiveUsers(ctx context.Context, ids []uuid.UUID) (int64, error) {
@@ -42,13 +42,13 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) error {
 }
 
 const getCredentials = `-- name: GetCredentials :one
-SELECT id, password_hash, suspended
-  FROM users
- WHERE login = $1
+SELECT id AS user_id, password_hash, suspended
+FROM users
+WHERE login = $1
 `
 
 type GetCredentialsRow struct {
-	ID           uuid.UUID
+	UserID       uuid.UUID
 	PasswordHash string
 	Suspended    bool
 }
@@ -56,19 +56,19 @@ type GetCredentialsRow struct {
 func (q *Queries) GetCredentials(ctx context.Context, login string) (GetCredentialsRow, error) {
 	row := q.db.QueryRow(ctx, getCredentials, login)
 	var i GetCredentialsRow
-	err := row.Scan(&i.ID, &i.PasswordHash, &i.Suspended)
+	err := row.Scan(&i.UserID, &i.PasswordHash, &i.Suspended)
 	return i, err
 }
 
 const getUser = `-- name: GetUser :one
-SELECT id, username, visible_name
-  FROM users
- WHERE id = $1
+SELECT id, COALESCE(username, '')::text AS username, visible_name
+FROM users
+WHERE id = $1
 `
 
 type GetUserRow struct {
 	ID          uuid.UUID
-	Username    *string
+	Username    string
 	VisibleName string
 }
 
@@ -79,10 +79,39 @@ func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (GetUserRow, error)
 	return i, err
 }
 
+const getVisibleNames = `-- name: GetVisibleNames :many
+SELECT id, visible_name
+FROM users
+WHERE id = ANY($1::uuid[])
+`
+
+type GetVisibleNamesRow struct {
+	ID          uuid.UUID
+	VisibleName string
+}
+
+func (q *Queries) GetVisibleNames(ctx context.Context, ids []uuid.UUID) ([]GetVisibleNamesRow, error) {
+	rows, err := q.db.Query(ctx, getVisibleNames, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetVisibleNamesRow
+	for rows.Next() {
+		var i GetVisibleNamesRow
+		if err := rows.Scan(&i.ID, &i.VisibleName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const isActiveUser = `-- name: IsActiveUser :one
-SELECT EXISTS (
-    SELECT 1 FROM users WHERE id = $1 AND NOT suspended
-)
+SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND NOT suspended)
 `
 
 func (q *Queries) IsActiveUser(ctx context.Context, id uuid.UUID) (bool, error) {
@@ -93,12 +122,12 @@ func (q *Queries) IsActiveUser(ctx context.Context, id uuid.UUID) (bool, error) 
 }
 
 const searchUsers = `-- name: SearchUsers :many
-SELECT id, username, visible_name
-  FROM users
- WHERE starts_with(lower(username), lower($1::text))
-   AND NOT suspended
- ORDER BY username
- LIMIT $2
+SELECT id, COALESCE(username, '')::text AS username, visible_name
+FROM users
+WHERE starts_with(lower(username), lower($1::text))
+AND NOT suspended
+ORDER BY username
+LIMIT $2
 `
 
 type SearchUsersParams struct {
@@ -108,7 +137,7 @@ type SearchUsersParams struct {
 
 type SearchUsersRow struct {
 	ID          uuid.UUID
-	Username    *string
+	Username    string
 	VisibleName string
 }
 
@@ -134,9 +163,10 @@ func (q *Queries) SearchUsers(ctx context.Context, arg SearchUsersParams) ([]Sea
 
 const updateProfile = `-- name: UpdateProfile :exec
 UPDATE users
-   SET visible_name = COALESCE($1, visible_name),
-       username     = COALESCE($2, username)
- WHERE id = $3
+SET
+visible_name = COALESCE($1, visible_name),
+username = COALESCE($2, username)
+WHERE id = $3
 `
 
 type UpdateProfileParams struct {

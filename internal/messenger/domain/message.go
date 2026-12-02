@@ -6,18 +6,24 @@ import (
 	"github.com/google/uuid"
 )
 
+// MessageContent отображает содержимое сообщения.
+// Может в дальнейшем меняться для добавления новых видов контента.
 type MessageContent struct {
 	Text string
 }
 
+// Message содержит контент сообщения с метаданными.
 type Message struct {
-	ChatID   uuid.UUID
+	ID       int64
+	ChatID   int64
 	SenderID uuid.UUID
-	Seqnum   int64
 	SentAt   time.Time
 	Content  MessageContent
+	Deleted  bool
 }
 
+// MessageQuery представляет набор правил
+// для подгрузки истории сообщений.
 type MessageQuery struct {
 	Before *int64
 	After  *int64

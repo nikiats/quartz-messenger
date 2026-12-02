@@ -1,20 +1,107 @@
+name: quartz
+
 services:
   postgres:
+    container_name: qm_postgres
     image: postgres:18-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_USER: quaztz
-      POSTGRES_PASSWORD: quaztz
-      POSTGRES_DB: quaztz
+      POSTGRES_USER: quartz
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-quartz}
+      POSTGRES_DB: quartz
+    ports:
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres-data:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U quaztz -d quaztz"]
+      test: ["CMD-SHELL", "pg_isready -U quartz -d quartz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  cassandra:
+    container_name: qm_cassandra
+    image: cassandra:5
+    restart: unless-stopped
+    environment:
+      CASSANDRA_CLUSTER_NAME: quartz
+      MAX_HEAP_SIZE: 512M
+    ports:
+      - "127.0.0.1:9042:9042"
+    volumes:
+      - cassandra-data:/var/lib/cassandra
+    healthcheck:
+      test: ["CMD-SHELL", "cqlsh -e 'DESCRIBE KEYSPACES' > /dev/null"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 60s
+
+  cassandra-init:
+    container_name: qm_cassandra_init
+    image: cassandra:5
+    restart: "no"
+    entrypoint: ["cqlsh", "cassandra", "-f", "/schema/schema.cql"]
+    volumes:
+      - ./docs/act2_scale/schema_cassandra.sql:/schema/schema.cql:ro
+    depends_on:
+      cassandra:
+        condition: service_healthy
+
+  opensearch:
+    container_name: qm_opensearch
+    image: opensearchproject/opensearch:3.10.1
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      DISABLE_SECURITY_PLUGIN: "true"
+    ports:
+      - "127.0.0.1:9200:9200"
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=3s"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  redis:
+    container_name: qm_redis
+    image: redis:8-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  nats:
+    container_name: qm_nats
+    image: nats:2-alpine
+    restart: unless-stopped
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+    ports:
+      - "127.0.0.1:4222:4222"
+      - "127.0.0.1:8222:8222"
+    volumes:
+      - nats-data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8222/healthz"]
       interval: 5s
       timeout: 3s
       retries: 10
 
   messenger:
+    container_name: qm_messenger
+    profiles: [app]
     build:
       context: .
       dockerfile: deploy/go.Dockerfile
@@ -23,24 +110,34 @@ services:
     restart: unless-stopped
     environment:
       PUBLIC_HTTP_ADDR: ":8080"
-      PRIVATE_HTTP_ADDR: ":8081"
-      INTERNAL_TOKEN: change-me
-      POSTGRES_URL: postgres://quaztz:quaztz@postgres:5432/quaztz?sslmode=disable
-      JWT_SECRET: change-me
-      ACCESS_TTL: 15m
-      REFRESH_TTL: 168h
-      GATEWAY_URL: http://gateway:9081
-      GATEWAY_MAX_IDLE_CONNS: 200
-      ARGON2_MEMORY: 8
-      ARGON2_ITERATIONS: 1
-      ARGON2_PARALLELISM: 1
+      CASSANDRA_HOSTS: cassandra:9042
+      CASSANDRA_KEYSPACE: quartz_messenger
+      REDIS_ADDR: redis:6379
+      NATS_URL: nats://nats:4222
+      OPENSEARCH_URL: "${OPENSEARCH_URL:-http://opensearch:9200}"
+      POSTGRES_URL: postgres://quartz:${POSTGRES_PASSWORD:-quartz}@postgres:5432/quartz?sslmode=disable
+      IDEMPOTENCY_TTL: ${IDEMPOTENCY_TTL:-24h}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
+      ACCESS_TTL: ${ACCESS_TTL:-15m}
+      REFRESH_TTL: ${REFRESH_TTL:-168h}
+      ARGON2_MEMORY: ${ARGON2_MEMORY:-19456}
+      ARGON2_ITERATIONS: ${ARGON2_ITERATIONS:-2}
+      ARGON2_PARALLELISM: ${ARGON2_PARALLELISM:-1}
       ARGON2_SALT_LENGTH: 16
       ARGON2_KEY_LENGTH: 32
     depends_on:
       postgres:
         condition: service_healthy
+      cassandra-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
 
   gateway:
+    container_name: qm_gateway
+    profiles: [app]
     build:
       context: .
       dockerfile: deploy/go.Dockerfile
@@ -49,23 +146,37 @@ services:
     restart: unless-stopped
     environment:
       WS_ADDR: ":9080"
-      PRIVATE_HTTP_ADDR: ":9081"
-      MESSENGER_URL: http://messenger:8081
-      MESSENGER_MAX_IDLE_CONNS: 200
-      INTERNAL_TOKEN: change-me
-      ORIGIN_PATTERNS: localhost
-      ACCESS_TTL: 16m
+      REDIS_ADDR: redis:6379
+      NATS_URL: nats://nats:4222
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
+      ORIGIN_PATTERNS: ${ORIGIN_PATTERNS:-localhost}
+      GATEWAY_PRESENCE_TTL: ${GATEWAY_PRESENCE_TTL:-15s}
+    depends_on:
+      redis:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
 
   web:
+    container_name: qm_web
+    profiles: [app]
     build:
       context: .
       dockerfile: deploy/web.Dockerfile
     restart: unless-stopped
     ports:
-      - "8000:80"
+      - "${WEB_PORT:-8000}:80"
     depends_on:
       - messenger
       - gateway
 
+networks:
+  default:
+    name: quartz_network
+
 volumes:
   postgres-data:
+  cassandra-data:
+  opensearch-data:
+  redis-data:
+  nats-data:

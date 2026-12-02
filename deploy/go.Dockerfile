@@ -12,4 +12,5 @@ FROM alpine:3.22
 
 COPY --from=build /app /app
 USER nobody
+
 ENTRYPOINT ["/app"]

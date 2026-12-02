@@ -5,64 +5,45 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"quaztz/internal/messenger/domain"
+	"quartz/internal/common/auth"
+	"quartz/internal/common/token"
+	"quartz/internal/messenger/domain"
 	"time"
 
 	"github.com/alexedwards/argon2id"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 )
 
-const (
-	tokenAccess  = "access"
-	tokenRefresh = "refresh"
-)
-
-type tokenClaims struct {
-	SessionID uuid.UUID `json:"sid"`
-	Type      string    `json:"typ"`
-	jwt.RegisteredClaims
-}
-
 type Sessions struct {
-	r          SessionRepository
-	users      UserRepository
-	gateway    Gateway
-	revoked    *revokedSessions
-	secret     []byte
-	accessTTL  time.Duration
-	refreshTTL time.Duration
+	r             SessionRepository
+	users         UserRepository
+	gateway       Gateway
+	authenticator Authenticator
+	issuer        *token.Issuer
+	verifier      *token.Verifier
+	accessTTL     time.Duration
+	refreshTTL    time.Duration
 }
 
 func NewSessions(
 	r SessionRepository,
 	users UserRepository,
 	gateway Gateway,
-	secret string,
+	authenticator Authenticator,
+	issuer *token.Issuer,
+	verifier *token.Verifier,
 	accessTTL, refreshTTL time.Duration,
 ) *Sessions {
 	return &Sessions{
-		r:          r,
-		users:      users,
-		gateway:    gateway,
-		revoked:    newRevokedSessions(accessTTL),
-		secret:     []byte(secret),
-		accessTTL:  accessTTL,
-		refreshTTL: refreshTTL,
+		r:             r,
+		users:         users,
+		gateway:       gateway,
+		authenticator: authenticator,
+		issuer:        issuer,
+		verifier:      verifier,
+		accessTTL:     accessTTL,
+		refreshTTL:    refreshTTL,
 	}
-}
-
-func (s *Sessions) LoadRevoked(ctx context.Context) error {
-	revoked, err := s.r.GetRevokedSessions(ctx, time.Now().Add(-s.accessTTL))
-	if err != nil {
-		return err
-	}
-
-	for sessionID, revokedAt := range revoked {
-		s.revoked.add(sessionID, revokedAt)
-	}
-
-	return nil
 }
 
 func (s *Sessions) Login(ctx context.Context, login, password string) (domain.Session, domain.Tokens, error) {
@@ -107,7 +88,7 @@ func (s *Sessions) Login(ctx context.Context, login, password string) (domain.Se
 }
 
 func (s *Sessions) Refresh(ctx context.Context, refreshToken string) (domain.Tokens, error) {
-	session, err := s.parse(refreshToken, tokenRefresh)
+	session, err := s.parse(refreshToken, token.Refresh)
 	if err != nil {
 		return domain.Tokens{}, err
 	}
@@ -118,12 +99,8 @@ func (s *Sessions) Refresh(ctx context.Context, refreshToken string) (domain.Tok
 		return domain.Tokens{}, err
 	}
 
-	_, err = s.r.RefreshSession(
-		ctx,
-		hashToken(refreshToken),
-		hashToken(tokens.RefreshToken),
-		now.Add(s.refreshTTL),
-	)
+	session.ExpiresAt = now.Add(s.refreshTTL)
+	err = s.r.RefreshSession(ctx, session, hashToken(refreshToken), hashToken(tokens.RefreshToken))
 	if err != nil {
 		return domain.Tokens{}, err
 	}
@@ -137,28 +114,32 @@ func (s *Sessions) Revoke(ctx context.Context, userID, sessionID uuid.UUID) erro
 		return err
 	}
 
-	s.revoked.add(sessionID, time.Now())
-	_ = s.gateway.InvalidateSession(ctx, sessionID)
-
-	return nil
+	return s.gateway.InvalidateSession(ctx, sessionID)
 }
 
 func (s *Sessions) Authenticate(ctx context.Context, accessToken string) (domain.Session, error) {
-	session, err := s.parse(accessToken, tokenAccess)
-	if err != nil {
+	claims, err := s.authenticator.AuthenticateToken(ctx, accessToken)
+
+	switch {
+	case errors.Is(err, token.ErrExpired):
+		return domain.Session{}, domain.ErrTokenExpired
+	case errors.Is(err, token.ErrInvalid):
+		return domain.Session{}, domain.ErrTokenInvalid
+	case errors.Is(err, auth.ErrRevoked):
+		return domain.Session{}, domain.ErrSessionRevoked
+	case err != nil:
 		return domain.Session{}, err
 	}
 
-	err = s.CheckRevoked(ctx, session.SessionID)
-	if err != nil {
-		return domain.Session{}, err
-	}
-
-	return session, nil
+	return sessionFromClaims(claims), nil
 }
 
-func (s *Sessions) CheckRevoked(_ context.Context, sessionID uuid.UUID) error {
-	if s.revoked.contains(sessionID) {
+func (s *Sessions) CheckRevoked(ctx context.Context, sessionID uuid.UUID) error {
+	revoked, err := s.authenticator.CheckRevoked(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if revoked {
 		return domain.ErrSessionRevoked
 	}
 
@@ -166,12 +147,12 @@ func (s *Sessions) CheckRevoked(_ context.Context, sessionID uuid.UUID) error {
 }
 
 func (s *Sessions) createTokens(session domain.Session, now time.Time) (domain.Tokens, error) {
-	access, err := s.sign(session, tokenAccess, now.Add(s.accessTTL))
+	access, err := s.sign(session, token.Access, now.Add(s.accessTTL))
 	if err != nil {
 		return domain.Tokens{}, err
 	}
 
-	refresh, err := s.sign(session, tokenRefresh, now.Add(s.refreshTTL))
+	refresh, err := s.sign(session, token.Refresh, now.Add(s.refreshTTL))
 	if err != nil {
 		return domain.Tokens{}, err
 	}
@@ -183,47 +164,32 @@ func (s *Sessions) createTokens(session domain.Session, now time.Time) (domain.T
 }
 
 func (s *Sessions) sign(session domain.Session, tokenType string, expiresAt time.Time) (string, error) {
-	claims := tokenClaims{
+	return s.issuer.Issue(tokenType, token.Claims{
+		UserID:    session.UserID,
 		SessionID: session.SessionID,
-		Type:      tokenType,
-		RegisteredClaims: jwt.RegisteredClaims{
-			ID:        uuid.NewString(),
-			Subject:   session.UserID.String(),
-			ExpiresAt: jwt.NewNumericDate(expiresAt),
-		},
-	}
-
-	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(s.secret)
+		ExpiresAt: expiresAt,
+	})
 }
 
-func (s *Sessions) parse(token, tokenType string) (domain.Session, error) {
-	var claims tokenClaims
-
-	_, err := jwt.ParseWithClaims(
-		token,
-		&claims,
-		func(*jwt.Token) (any, error) { return s.secret, nil },
-		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
-		jwt.WithExpirationRequired(),
-	)
+func (s *Sessions) parse(raw, tokenType string) (domain.Session, error) {
+	claims, err := s.verifier.Verify(raw, tokenType)
 
 	switch {
-	case errors.Is(err, jwt.ErrTokenExpired):
+	case errors.Is(err, token.ErrExpired):
 		return domain.Session{}, domain.ErrTokenExpired
 	case err != nil:
 		return domain.Session{}, domain.ErrTokenInvalid
 	}
 
-	userID, err := uuid.Parse(claims.Subject)
-	if err != nil || claims.Type != tokenType {
-		return domain.Session{}, domain.ErrTokenInvalid
-	}
+	return sessionFromClaims(claims), nil
+}
 
+func sessionFromClaims(claims token.Claims) domain.Session {
 	return domain.Session{
-		UserID:    userID,
+		UserID:    claims.UserID,
 		SessionID: claims.SessionID,
-		ExpiresAt: claims.ExpiresAt.Time,
-	}, nil
+		ExpiresAt: claims.ExpiresAt,
+	}
 }
 
 func hashToken(token string) string {

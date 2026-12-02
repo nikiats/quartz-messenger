@@ -2,130 +2,57 @@ package messenger
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
-	"log/slog"
-	"net/http"
 	"time"
 
-	"github.com/google/uuid"
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/micro"
 
-	"quaztz/internal/api/messageprivate"
-)
-
-var (
-	ErrInternal         = fmt.Errorf("internal error")
-	ErrSessionIncorrect = fmt.Errorf("incorrect session")
-	ErrSendFailed       = fmt.Errorf("message send failed")
+	"quartz/internal/api/bus"
 )
 
 const requestTimeout = 10 * time.Second
 
-type Session struct {
-	UserID    uuid.UUID
-	SessionID uuid.UUID
-	ExpiresAt time.Time
-}
-
-type MessageContent struct {
-	Text string
-}
-
-type Message struct {
-	ChatID          uuid.UUID
-	SenderID        uuid.UUID
-	SessionID       uuid.UUID
-	ClientMessageID uuid.UUID
-	Content         MessageContent
-}
-
-type Sent struct {
-	Seqnum int64
-	SentAt time.Time
-}
+var ErrSendFailed = errors.New("message send failed")
 
 type Client struct {
-	api *messageprivate.ClientWithResponses
+	nc *nats.Conn
 }
 
-func NewClient(baseURL, token string, maxIdleConns int) (*Client, error) {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.MaxIdleConns = maxIdleConns
-	transport.MaxIdleConnsPerHost = maxIdleConns
-
-	authorize := func(_ context.Context, req *http.Request) error {
-		req.Header.Set("Authorization", "Bearer "+token)
-		return nil
+func NewClient(natsConnection *nats.Conn) *Client {
+	return &Client{
+		nc: natsConnection,
 	}
-
-	api, err := messageprivate.NewClientWithResponses(
-		baseURL,
-		messageprivate.WithHTTPClient(&http.Client{
-			Transport: transport,
-			Timeout:   requestTimeout,
-		}),
-		messageprivate.WithRequestEditorFn(authorize),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("messenger client: %w", err)
-	}
-
-	return &Client{api: api}, nil
 }
 
-func (c *Client) ValidateSession(ctx context.Context, token string) (Session, error) {
-	body := messageprivate.TokenValidate{Token: token}
-
-	resp, err := c.api.ValidateSessionWithResponse(ctx, body)
+func (c *Client) SendMessage(ctx context.Context, request bus.SendMessageRequest) (bus.SendMessageResponse, error) {
+	data, err := json.Marshal(request)
 	if err != nil {
-		slog.Warn("messengerprivate ValidateSession error", "error", err)
-		return Session{}, ErrInternal
-	}
-	if resp.JSON200 == nil {
-		slog.Warn("messengerprivate ValidateSession error", "code", resp.StatusCode(), "body", string(resp.GetBody()))
-		return Session{}, ErrInternal
+		return bus.SendMessageResponse{}, fmt.Errorf("marshal send message request: %w", err)
 	}
 
-	session := resp.JSON200.Session
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
 
-	if !resp.JSON200.Success || session == nil {
-		return Session{}, ErrSessionIncorrect
-	}
-
-	return Session{
-		UserID:    session.UserId,
-		SessionID: session.SessionId,
-		ExpiresAt: session.ExpiresAt,
-	}, nil
-}
-
-func (c *Client) SendMessage(ctx context.Context, message Message) (Sent, error) {
-	body := messageprivate.SendingMessage{
-		ChatId:          message.ChatID,
-		SenderId:        message.SenderID,
-		ClientMessageId: message.ClientMessageID,
-		Content: messageprivate.MessageContent{
-			Text: message.Content.Text,
-		},
-		SessionId: message.SessionID,
-	}
-
-	resp, err := c.api.SendMessageWithResponse(ctx, body)
+	reply, err := c.nc.RequestWithContext(ctx, bus.SubjectSendMessage, data)
 	if err != nil {
-		slog.Warn("messengerprivate SendMessage error", "error", err)
-		return Sent{}, ErrInternal
-	}
-	if resp.JSON200 == nil {
-		slog.Warn("messengerprivate SendMessage error", "code", resp.StatusCode(), "body", string(resp.GetBody()))
-		return Sent{}, ErrInternal
+		return bus.SendMessageResponse{}, fmt.Errorf("send message request: %w", err)
 	}
 
-	info := resp.JSON200.Message
-	if !resp.JSON200.Success || info == nil {
-		return Sent{}, ErrSendFailed
+	switch reply.Header.Get(micro.ErrorCodeHeader) {
+	case "":
+	case bus.CodeForbidden:
+		return bus.SendMessageResponse{}, ErrSendFailed
+	default:
+		return bus.SendMessageResponse{}, fmt.Errorf("send message: %s", reply.Header.Get(micro.ErrorHeader))
 	}
 
-	return Sent{
-		Seqnum: info.Seqnum,
-		SentAt: info.SentAt,
-	}, nil
+	var response bus.SendMessageResponse
+	if err := json.Unmarshal(reply.Data, &response); err != nil {
+		return bus.SendMessageResponse{}, fmt.Errorf("unmarshal send message response: %w", err)
+	}
+
+	return response, nil
 }

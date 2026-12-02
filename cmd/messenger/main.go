@@ -1,3 +1,10 @@
+// main представляет точку входа для запуска
+// сервиса мессенджера.
+//
+// Сервис мессенджера содержит бизнес-логику мессенджера и
+// осуществляет все действия с сообщениями, чатами, пользователями и сессиями.
+//
+// Допускается параллельный запуск нескольких инстансов.
 package main
 
 import (
@@ -7,15 +14,23 @@ import (
 	"os"
 	"time"
 
-	"quaztz/internal/messenger/config"
-	"quaztz/internal/messenger/gateway"
-	"quaztz/internal/messenger/repository/postgres"
-	"quaztz/internal/messenger/transport/http/private"
-	"quaztz/internal/messenger/transport/http/public"
-	"quaztz/internal/messenger/usecase"
-	loader "quaztz/internal/platform/config"
+	"quartz/internal/common/auth"
+	loader "quartz/internal/common/config"
+	"quartz/internal/common/snowflake"
+	"quartz/internal/common/token"
+	"quartz/internal/messenger/config"
+	"quartz/internal/messenger/gateway"
+	"quartz/internal/messenger/repository/cassandra"
+	"quartz/internal/messenger/repository/opensearch"
+	"quartz/internal/messenger/repository/postgres"
+	redisrepository "quartz/internal/messenger/repository/redis"
+	public "quartz/internal/messenger/transport/http"
+	natstransport "quartz/internal/messenger/transport/nats"
+	"quartz/internal/messenger/usecase"
 
 	"github.com/alexedwards/argon2id"
+	"github.com/nats-io/nats.go"
+	"github.com/redis/go-redis/v9"
 )
 
 func main() {
@@ -33,53 +48,78 @@ func run() error {
 
 	ctx := context.Background()
 
-	// создание пула соединений с БД
 	pool, err := postgres.NewPool(ctx, cfg.PostgresURL)
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
 
-	// автоматическая миграция
 	if err := postgres.Migrate(ctx, pool); err != nil {
 		return err
 	}
 
-	// клиент к gateway service
-	gatewayClient, err := gateway.NewClient(cfg.GatewayURL, cfg.InternalToken, cfg.MaxGatewayIdleConns)
+	session, err := cassandra.NewSession(cfg.Cassandra.Hosts, cfg.Cassandra.Keyspace, cfg.Cassandra.DisableHostLookup)
 	if err != nil {
 		return err
 	}
+	defer session.Close()
 
-	// создание сущностей слоя repository
-	messengerRepository := postgres.NewMessenger(pool)
+	nc, err := nats.Connect(
+		cfg.NATSUrl,
+		nats.Name("messenger"),
+		nats.MaxReconnects(-1),
+		nats.ReconnectWait(5*time.Second),
+		nats.DisconnectErrHandler(func(_ *nats.Conn, err error) { slog.Warn("nats disconnected", "error", err) }),
+		nats.ReconnectHandler(func(_ *nats.Conn) { slog.Info("nats reconnected") }),
+	)
+	if err != nil {
+		return err
+	}
+	defer nc.Drain()
+
+	rdb := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr})
+	defer rdb.Close()
+	if err := rdb.Ping(ctx).Err(); err != nil {
+		return err
+	}
+	ids, err := snowflake.New(ctx, rdb)
+	if err != nil {
+		return err
+	}
+	defer ids.Close()
+	index, err := opensearch.New(cfg.OpenSearchURL)
+	if err != nil {
+		return err
+	}
+	defer index.Close()
+
+	gatewayClient := gateway.NewClient(nc, rdb, cfg.AccessTTL)
+
+	messengerRepository := cassandra.NewMessenger(session)
 	userRepository := postgres.NewUsers(pool)
 	sessionRepository := postgres.NewSessions(pool)
+	idempotencyRepository := redisrepository.NewIdempotency(rdb, cfg.IdempotencyTTL)
 
-	// usecase: управление сессиями
+	verifier := token.NewVerifier(cfg.JWTSecret)
+
 	sessions := usecase.NewSessions(
 		sessionRepository,
 		userRepository,
 		gatewayClient,
-		cfg.JWTSecret,
+		auth.NewAuthentication(rdb, verifier),
+		token.NewIssuer(cfg.JWTSecret),
+		verifier,
 		cfg.AccessTTL,
 		cfg.RefreshTTL,
 	)
-	// загрузка неистекших отозванных сессий в in-memory
-	// хранилище для быстрой проверки при каждом запросе
-	if err := sessions.LoadRevoked(ctx); err != nil {
-		return err
-	}
-
-	// usecase: работа с пользователями, чатами, сообщениями
 	passwordParams := argon2id.Params(cfg.Argon2)
 	users := usecase.NewUsers(userRepository, &passwordParams)
-	chats := usecase.NewChats(messengerRepository)
-	messages := usecase.NewMessages(messengerRepository, gatewayClient)
+	chats := usecase.NewChats(messengerRepository, userRepository, idempotencyRepository, ids)
 
-	errs := make(chan error, 2)
+	messages := usecase.NewMessages(messengerRepository, gatewayClient, idempotencyRepository, ids, index)
 
-	// запуск публичного API
+	errs := make(chan error, 1)
+
 	publicApiServer := &http.Server{
 		Addr:              cfg.PublicAddr,
 		Handler:           public.NewHandler(chats, users, messages, sessions, sessions),
@@ -89,17 +129,16 @@ func run() error {
 		errs <- publicApiServer.ListenAndServe()
 	}()
 
-	// запуск внутреннего API
-	privateApiServer := &http.Server{
-		Addr:              cfg.PrivateAddr,
-		Handler:           private.NewHandler(cfg.InternalToken, messages, sessions, sessions),
-		ReadHeaderTimeout: 5 * time.Second,
+	if err := natstransport.NewServer(nc, messages, sessions).Start(); err != nil {
+		return err
 	}
-	go func() {
-		errs <- privateApiServer.ListenAndServe()
-	}()
 
-	slog.Info("messenger started", "public", cfg.PublicAddr, "private", cfg.PrivateAddr)
+	slog.Info("messenger started", "public", cfg.PublicAddr)
 
-	return <-errs
+	select {
+	case err := <-errs:
+		return err
+	case err := <-ids.Err():
+		return err
+	}
 }

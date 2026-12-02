@@ -1,0 +1,115 @@
+---
+- name: Запуск мессенджера на одном хосте
+  hosts: all
+  become: true
+
+  vars_files:
+    - secrets.yml
+
+  vars:
+    quartz_dir: /opt/quartz
+    quartz_source: "{{ playbook_dir }}/../.."
+
+  tasks:
+    - name: Установлен rsync
+      ansible.builtin.apt:
+        name: [rsync]
+        update_cache: true
+        state: present
+      
+    - name: Исходные файлы скопированы
+      ansible.builtin.command:
+        argv:
+          - rsync
+          - -a
+          - --exclude=.git/
+          - "--exclude-from={{ quartz_source }}/.gitignore"
+          - "{{ quartz_source }}/"
+          - "{{ quartz_dir }}/"
+
+    - name: Секреты переписаны в .ENV
+      ansible.builtin.copy:
+        dest: /etc/quartz.env
+        owner: root
+        mode: "0600"
+        content: |
+          POSTGRES_PASSWORD={{ quartz_postgres_password }}
+          JWT_SECRET={{ quartz_jwt_secret }}
+          ORIGIN_PATTERNS={{ quartz_domain }}
+          GATEWAY_PRESENCE_TTL={{ quartz_gateway_presence_ttl | default('30s') }}
+          OPENSEARCH_URL=http://opensearch:9200
+      no_log: true
+
+    - name: Docker Compose индексирование и прокси
+      ansible.builtin.copy:
+        dest: /etc/quartz-compose.yml
+        mode: "0644"
+        content: |
+          services:
+            postgres:
+              ports: !reset []
+            cassandra:
+              ports: !reset []
+            redis:
+              ports: !reset []
+            nats:
+              ports: !reset []
+            opensearch:
+              ports: !reset []
+            web:
+              ports: !reset []
+
+            indexing:
+              container_name: qm_indexing
+              profiles: [app]
+              build:
+                context: .
+                dockerfile: deploy/go.Dockerfile
+                args:
+                  SERVICE: indexing
+              restart: "no"
+              command: ["--create"]
+              environment:
+                OPENSEARCH_URL: "${OPENSEARCH_URL}"
+              depends_on:
+                opensearch:
+                  condition: service_healthy
+
+            messenger:
+              depends_on:
+                indexing:
+                  condition: service_completed_successfully
+
+            caddy:
+              container_name: qm_caddy
+              profiles: [app]
+              image: caddy:2-alpine
+              restart: unless-stopped
+              command: ["caddy", "reverse-proxy", "--from", "{{ quartz_domain }}", "--to", "web:80"]
+              ports: ["80:80", "443:443"]
+              volumes:
+                - caddy-data:/data
+              depends_on:
+                - web
+
+          volumes:
+            caddy-data:
+
+    - name: Сборка и запуск сервисов
+      ansible.builtin.command:
+        chdir: "{{ quartz_dir }}"
+        argv:
+          - docker
+          - compose
+          - --env-file
+          - /etc/quartz.env
+          - -f
+          - docker-compose.yml
+          - -f
+          - /etc/quartz-compose.yml
+          - --profile
+          - app
+          - up
+          - -d
+          - --build
+          - --wait

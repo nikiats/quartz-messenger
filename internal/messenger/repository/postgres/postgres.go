@@ -1,51 +1,49 @@
 package postgres
 
+//go:generate sqlc generate
+
 import (
 	"context"
-	"errors"
-	"quaztz/internal/messenger/domain"
-	"quaztz/internal/messenger/repository/postgres/db"
+	"fmt"
+	"log/slog"
+	"quartz/migrations"
 
-	"github.com/google/uuid"
-	"github.com/jackc/pgerrcode"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
 )
 
-func inTx(ctx context.Context, pool *pgxpool.Pool, q *db.Queries, fn func(q *db.Queries) error) error {
-	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		return fn(q.WithTx(tx))
-	})
-}
-
-func lockChat(ctx context.Context, q *db.Queries, chatID, userID uuid.UUID) (db.LockChatRow, error) {
-	chat, err := q.LockChat(ctx, chatID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return db.LockChatRow{}, domain.ErrChatNotFound
-	}
+func NewPool(ctx context.Context, url string) (*pgxpool.Pool, error) {
+	pool, err := pgxpool.New(ctx, url)
 	if err != nil {
-		return db.LockChatRow{}, err
+		return nil, fmt.Errorf("postgres pool: %w", err)
 	}
 
-	member, err := q.IsChatMember(ctx, db.IsChatMemberParams{ChatID: chatID, UserID: userID})
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("postgres ping: %w", err)
+	}
+
+	return pool, nil
+}
+
+func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
+	sqlDB := stdlib.OpenDBFromPool(pool)
+	defer sqlDB.Close()
+
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.FS)
 	if err != nil {
-		return db.LockChatRow{}, err
-	}
-	if !member {
-		return db.LockChatRow{}, domain.ErrChatNotFound
+		return fmt.Errorf("migrations: %w", err)
 	}
 
-	return chat, nil
-}
+	results, err := provider.Up(ctx)
+	if err != nil {
+		return fmt.Errorf("migrations: %w", err)
+	}
 
-func isAdmin(chat db.LockChatRow, userID uuid.UUID) bool {
-	return chat.Admin != nil && *chat.Admin == userID
-}
+	for _, result := range results {
+		slog.Info("migration applied", "version", result.Source.Version, "duration", result.Duration)
+	}
 
-func isUniqueViolation(err error, constraint string) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) &&
-		pgErr.Code == pgerrcode.UniqueViolation &&
-		pgErr.ConstraintName == constraint
+	return nil
 }

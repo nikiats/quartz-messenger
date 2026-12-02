@@ -1,67 +1,32 @@
+// main представляет точку входа
+// для запуска шлюза. Задачи шлюза:
+//   - доставка сообщений пользователю;
+//   - доставка событий пользователю;
+//   - передача действий от пользователя к сервису мессенджера;
+//   - учет присутствия и активности пользователя.
+//
+// Допускается параллельный запуск нескольких инстансов.
 package main
 
 import (
 	"log/slog"
-	"net/http"
 	"os"
+	loader "quartz/internal/common/config"
+	"quartz/internal/gateway/config"
 	"time"
-
-	"quaztz/internal/gateway/config"
-	"quaztz/internal/gateway/connection"
-	"quaztz/internal/gateway/messenger"
-	privatehttp "quaztz/internal/gateway/transport/http"
-	"quaztz/internal/gateway/transport/ws"
-	loader "quaztz/internal/platform/config"
 )
 
+const shutdownTimeout = 10 * time.Second
+
 func main() {
-	if err := run(); err != nil {
+	var cfg config.Config
+	if err := loader.Load(&cfg, "deploy/gateway.env"); err != nil {
+		slog.Error("config load error", "error", err)
+		os.Exit(1)
+	}
+
+	if err := run(cfg); err != nil {
 		slog.Error("gateway stopped", "error", err)
 		os.Exit(1)
 	}
-}
-
-func run() error {
-	var cfg config.Config
-	if err := loader.Load(&cfg, "deploy/gateway.env"); err != nil {
-		return err
-	}
-
-	// клиент к messenger service
-	client, err := messenger.NewClient(cfg.MessengerURL, cfg.InternalToken, cfg.MaxMessengerIdleConns)
-	if err != nil {
-		return err
-	}
-
-	// in-memory регистр открытых соединений
-	registry := connection.NewRegistry(cfg.AccessTTL)
-
-	errs := make(chan error, 2)
-
-	// запуск WebSocket сервера
-	public := http.NewServeMux()
-	public.Handle("GET /ws", ws.NewHandler(client, registry, cfg.OriginPatterns))
-	wsServer := &http.Server{
-		Addr:              cfg.WSAddr,
-		Handler:           public,
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-	go func() {
-		errs <- wsServer.ListenAndServe()
-	}()
-
-	// запуск сервера приватного API
-	private := privatehttp.NewHandler(registry, cfg.InternalToken)
-	privateApiServer := &http.Server{
-		Addr:              cfg.PrivateAddr,
-		Handler:           private,
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-	go func() {
-		errs <- privateApiServer.ListenAndServe()
-	}()
-
-	slog.Info("gateway started", "ws", cfg.WSAddr, "private", cfg.PrivateAddr)
-
-	return <-errs
 }

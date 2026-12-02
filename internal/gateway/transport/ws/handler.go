@@ -5,21 +5,29 @@ import (
 
 	"github.com/coder/websocket"
 
-	"quaztz/internal/gateway/connection"
-	"quaztz/internal/gateway/messenger"
+	"quartz/internal/common/auth"
+	"quartz/internal/gateway/messenger"
+	"quartz/internal/gateway/usecase"
 )
 
 type Handler struct {
+	auth           *auth.Authentication
 	messenger      *messenger.Client
-	registry       *connection.Registry
+	hub            *usecase.Hub
 	originPatterns []string
 }
 
-func NewHandler(m *messenger.Client, r *connection.Registry, originPattern []string) *Handler {
+func NewHandler(
+	authentication *auth.Authentication,
+	messengerClient *messenger.Client,
+	hub *usecase.Hub,
+	originPatterns []string,
+) *Handler {
 	return &Handler{
-		messenger:      m,
-		registry:       r,
-		originPatterns: originPattern,
+		auth:           authentication,
+		messenger:      messengerClient,
+		hub:            hub,
+		originPatterns: originPatterns,
 	}
 }
 
@@ -33,11 +41,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	conn.SetReadLimit(readLimit)
 
-	connSession := &clientSession{
-		wsConn:    conn,
+	session := &clientSession{
+		conn:      conn,
+		auth:      h.auth,
 		messenger: h.messenger,
-		registry:  h.registry,
+		hub:       h.hub,
+		outbox:    make(chan []byte, outboxSize),
 	}
 
-	connSession.run(r.Context())
+	session.run(r.Context())
 }

@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bwmarrin/snowflake"
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/oapi-codegen/runtime"
 	openapi_types "github.com/oapi-codegen/runtime/types"
@@ -197,9 +198,11 @@ func (e MemberRole) Valid() bool {
 
 // Chat defines model for Chat.
 type Chat struct {
-	Id            openapi_types.UUID `json:"id"`
-	LastMessageAt time.Time          `json:"lastMessageAt"`
-	LastSeqnum    int64              `json:"lastSeqnum"`
+	// Id Snowflake ID. Передается строкой: 64-битное число не помещается в number JavaScript.
+	Id Snowflake `json:"id"`
+
+	// LastMessage Последнее сообщение чата. Отсутствует, если в чате нет сообщений.
+	LastMessage *LastMessage `json:"lastMessage,omitempty"`
 
 	// Title Название чата. В случае с личным чатом подставляется отображаемое имя собеседника.
 	Title *string  `json:"title,omitempty"`
@@ -211,6 +214,9 @@ type ChatType string
 
 // ChatCreate defines model for ChatCreate.
 type ChatCreate struct {
+	// ClientRequestId Клиентский идентификатор запроса для повторной отправки без создания нового чата. Обязателен для группового чата.
+	ClientRequestId *openapi_types.UUID `json:"clientRequestId,omitempty"`
+
 	// MemberIds Список участников, добавляемых в чат, за исключением текущего пользователя. > Присутствие в списке текущего пользователя или повторяющихся идентификаторов делает запрос некорректным (400). > Для личного чата обязательно должен содержать единственного участника - собеседника, с которым создается чат.
 	MemberIds []openapi_types.UUID `json:"memberIds"`
 
@@ -294,10 +300,22 @@ type Error500 struct {
 // Error500Code Машиночитаемый код ошибки.
 type Error500Code string
 
+// LastMessage Последнее сообщение чата. Отсутствует, если в чате нет сообщений.
+type LastMessage struct {
+	// Id Snowflake ID. Передается строкой: 64-битное число не помещается в number JavaScript.
+	Id Snowflake `json:"id"`
+
+	// Preview Начало текста сообщения.
+	Preview  string             `json:"preview"`
+	SenderId openapi_types.UUID `json:"senderId"`
+	SentAt   time.Time          `json:"sentAt"`
+}
+
 // Member defines model for Member.
 type Member struct {
-	Role   MemberRole         `json:"role"`
-	UserId openapi_types.UUID `json:"userId"`
+	JoinedAt time.Time          `json:"joinedAt"`
+	Role     MemberRole         `json:"role"`
+	UserId   openapi_types.UUID `json:"userId"`
 }
 
 // MemberRole defines model for Member.Role.
@@ -310,11 +328,14 @@ type MemberAdd struct {
 
 // Message defines model for Message.
 type Message struct {
-	ChatId   openapi_types.UUID `json:"chatId"`
-	Content  MessageContent     `json:"content"`
+	// ChatId Snowflake ID. Передается строкой: 64-битное число не помещается в number JavaScript.
+	ChatId  Snowflake      `json:"chatId"`
+	Content MessageContent `json:"content"`
+
+	// Id Snowflake ID. Передается строкой: 64-битное число не помещается в number JavaScript.
+	Id       Snowflake          `json:"id"`
 	SenderId openapi_types.UUID `json:"senderId"`
 	SentAt   time.Time          `json:"sentAt"`
-	Seqnum   int64              `json:"seqnum"`
 }
 
 // MessageContent defines model for MessageContent.
@@ -358,6 +379,9 @@ type SessionRefresh struct {
 	RefreshToken string `json:"refreshToken"`
 }
 
+// Snowflake Snowflake ID. Передается строкой: 64-битное число не помещается в number JavaScript.
+type Snowflake = snowflake.ID
+
 // User defines model for User.
 type User struct {
 	UserId      openapi_types.UUID `json:"userId"`
@@ -394,9 +418,12 @@ type Unauthorized = Error401
 
 // GetMessagesParams defines parameters for GetMessages.
 type GetMessagesParams struct {
-	Before *int64 `form:"before,omitempty" json:"before,omitempty"`
-	After  *int64 `form:"after,omitempty" json:"after,omitempty"`
-	Limit  *int   `form:"limit,omitempty" json:"limit,omitempty"`
+	// Before ID сообщения, до которого выполняется загрузка.
+	Before *Snowflake `form:"before,omitempty" json:"before,omitempty"`
+
+	// After ID сообщения, после которого выполняется загрузка.
+	After *Snowflake `form:"after,omitempty" json:"after,omitempty"`
+	Limit *int       `form:"limit,omitempty" json:"limit,omitempty"`
 
 	// Q Строка поиска: вхождение подстроки без учета регистра.
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
@@ -438,25 +465,25 @@ type ServerInterface interface {
 	CreateChat(w http.ResponseWriter, r *http.Request)
 	// DeleteChat Удаление чата.
 	// (DELETE /chats/{id})
-	DeleteChat(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+	DeleteChat(w http.ResponseWriter, r *http.Request, id Snowflake)
 	// GetChatInfo Получение информации о чате.
 	// (GET /chats/{id})
-	GetChatInfo(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+	GetChatInfo(w http.ResponseWriter, r *http.Request, id Snowflake)
 	// GetChatMembers Участники чата.
 	// (GET /chats/{id}/members)
-	GetChatMembers(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+	GetChatMembers(w http.ResponseWriter, r *http.Request, id Snowflake)
 	// AddChatMember Добавить участника.
 	// (POST /chats/{id}/members)
-	AddChatMember(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+	AddChatMember(w http.ResponseWriter, r *http.Request, id Snowflake)
 	// DeleteChatMember Удаление участника.
 	// (DELETE /chats/{id}/members/{userId})
-	DeleteChatMember(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, userId openapi_types.UUID)
+	DeleteChatMember(w http.ResponseWriter, r *http.Request, id Snowflake, userId openapi_types.UUID)
 	// GetMessages История сообщений чата.
 	// (GET /chats/{id}/messages)
-	GetMessages(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params GetMessagesParams)
+	GetMessages(w http.ResponseWriter, r *http.Request, id Snowflake, params GetMessagesParams)
 	// SendMessage Отправка сообщения.
 	// (POST /chats/{id}/messages)
-	SendMessage(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+	SendMessage(w http.ResponseWriter, r *http.Request, id Snowflake)
 	// EditProfile Изменение настроек профиля пользователя.
 	// (PATCH /profile)
 	EditProfile(w http.ResponseWriter, r *http.Request)
@@ -524,9 +551,9 @@ func (siw *ServerInterfaceWrapper) DeleteChat(w http.ResponseWriter, r *http.Req
 	_ = err
 
 	// ------------- Path parameter "id" -------------
-	var id openapi_types.UUID
+	var id Snowflake
 
-	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
 		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
 		return
@@ -550,9 +577,9 @@ func (siw *ServerInterfaceWrapper) GetChatInfo(w http.ResponseWriter, r *http.Re
 	_ = err
 
 	// ------------- Path parameter "id" -------------
-	var id openapi_types.UUID
+	var id Snowflake
 
-	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
 		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
 		return
@@ -576,9 +603,9 @@ func (siw *ServerInterfaceWrapper) GetChatMembers(w http.ResponseWriter, r *http
 	_ = err
 
 	// ------------- Path parameter "id" -------------
-	var id openapi_types.UUID
+	var id Snowflake
 
-	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
 		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
 		return
@@ -602,9 +629,9 @@ func (siw *ServerInterfaceWrapper) AddChatMember(w http.ResponseWriter, r *http.
 	_ = err
 
 	// ------------- Path parameter "id" -------------
-	var id openapi_types.UUID
+	var id Snowflake
 
-	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
 		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
 		return
@@ -628,9 +655,9 @@ func (siw *ServerInterfaceWrapper) DeleteChatMember(w http.ResponseWriter, r *ht
 	_ = err
 
 	// ------------- Path parameter "id" -------------
-	var id openapi_types.UUID
+	var id Snowflake
 
-	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
 		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
 		return
@@ -663,9 +690,9 @@ func (siw *ServerInterfaceWrapper) GetMessages(w http.ResponseWriter, r *http.Re
 	_ = err
 
 	// ------------- Path parameter "id" -------------
-	var id openapi_types.UUID
+	var id Snowflake
 
-	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
 		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
 		return
@@ -676,7 +703,7 @@ func (siw *ServerInterfaceWrapper) GetMessages(w http.ResponseWriter, r *http.Re
 
 	// ------------- Optional query parameter "before" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "before", r.URL.Query(), &params.Before, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "before", r.URL.Query(), &params.Before, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
 	if err != nil {
 		var requiredError *runtime.RequiredParameterError
 		if errors.As(err, &requiredError) {
@@ -689,7 +716,7 @@ func (siw *ServerInterfaceWrapper) GetMessages(w http.ResponseWriter, r *http.Re
 
 	// ------------- Optional query parameter "after" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "after", r.URL.Query(), &params.After, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "after", r.URL.Query(), &params.After, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
 	if err != nil {
 		var requiredError *runtime.RequiredParameterError
 		if errors.As(err, &requiredError) {
@@ -744,9 +771,9 @@ func (siw *ServerInterfaceWrapper) SendMessage(w http.ResponseWriter, r *http.Re
 	_ = err
 
 	// ------------- Path parameter "id" -------------
-	var id openapi_types.UUID
+	var id Snowflake
 
-	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
 		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
 		return
@@ -1198,7 +1225,7 @@ func (response CreateChat500JSONResponse) VisitCreateChatResponse(w http.Respons
 }
 
 type DeleteChatRequestObject struct {
-	Id openapi_types.UUID `json:"id"`
+	Id Snowflake `json:"id"`
 }
 
 type DeleteChatResponseObject interface {
@@ -1270,7 +1297,7 @@ func (response DeleteChat500JSONResponse) VisitDeleteChatResponse(w http.Respons
 }
 
 type GetChatInfoRequestObject struct {
-	Id openapi_types.UUID `json:"id"`
+	Id Snowflake `json:"id"`
 }
 
 type GetChatInfoResponseObject interface {
@@ -1334,7 +1361,7 @@ func (response GetChatInfo500JSONResponse) VisitGetChatInfoResponse(w http.Respo
 }
 
 type GetChatMembersRequestObject struct {
-	Id openapi_types.UUID `json:"id"`
+	Id Snowflake `json:"id"`
 }
 
 type GetChatMembersResponseObject interface {
@@ -1398,7 +1425,7 @@ func (response GetChatMembers500JSONResponse) VisitGetChatMembersResponse(w http
 }
 
 type AddChatMemberRequestObject struct {
-	Id   openapi_types.UUID `json:"id"`
+	Id   Snowflake `json:"id"`
 	Body *AddChatMemberJSONRequestBody
 }
 
@@ -1499,7 +1526,7 @@ func (response AddChatMember500JSONResponse) VisitAddChatMemberResponse(w http.R
 }
 
 type DeleteChatMemberRequestObject struct {
-	Id     openapi_types.UUID `json:"id"`
+	Id     Snowflake          `json:"id"`
 	UserId openapi_types.UUID `json:"userId"`
 }
 
@@ -1572,7 +1599,7 @@ func (response DeleteChatMember500JSONResponse) VisitDeleteChatMemberResponse(w 
 }
 
 type GetMessagesRequestObject struct {
-	Id     openapi_types.UUID `json:"id"`
+	Id     Snowflake `json:"id"`
 	Params GetMessagesParams
 }
 
@@ -1654,7 +1681,7 @@ func (response GetMessages500JSONResponse) VisitGetMessagesResponse(w http.Respo
 }
 
 type SendMessageRequestObject struct {
-	Id   openapi_types.UUID `json:"id"`
+	Id   Snowflake `json:"id"`
 	Body *SendMessageJSONRequestBody
 }
 
@@ -2323,7 +2350,7 @@ func (sh *strictHandler) CreateChat(w http.ResponseWriter, r *http.Request) {
 }
 
 // DeleteChat operation middleware
-func (sh *strictHandler) DeleteChat(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+func (sh *strictHandler) DeleteChat(w http.ResponseWriter, r *http.Request, id Snowflake) {
 	var request DeleteChatRequestObject
 
 	request.Id = id
@@ -2349,7 +2376,7 @@ func (sh *strictHandler) DeleteChat(w http.ResponseWriter, r *http.Request, id o
 }
 
 // GetChatInfo operation middleware
-func (sh *strictHandler) GetChatInfo(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+func (sh *strictHandler) GetChatInfo(w http.ResponseWriter, r *http.Request, id Snowflake) {
 	var request GetChatInfoRequestObject
 
 	request.Id = id
@@ -2375,7 +2402,7 @@ func (sh *strictHandler) GetChatInfo(w http.ResponseWriter, r *http.Request, id 
 }
 
 // GetChatMembers operation middleware
-func (sh *strictHandler) GetChatMembers(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+func (sh *strictHandler) GetChatMembers(w http.ResponseWriter, r *http.Request, id Snowflake) {
 	var request GetChatMembersRequestObject
 
 	request.Id = id
@@ -2401,7 +2428,7 @@ func (sh *strictHandler) GetChatMembers(w http.ResponseWriter, r *http.Request, 
 }
 
 // AddChatMember operation middleware
-func (sh *strictHandler) AddChatMember(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+func (sh *strictHandler) AddChatMember(w http.ResponseWriter, r *http.Request, id Snowflake) {
 	var request AddChatMemberRequestObject
 
 	request.Id = id
@@ -2434,7 +2461,7 @@ func (sh *strictHandler) AddChatMember(w http.ResponseWriter, r *http.Request, i
 }
 
 // DeleteChatMember operation middleware
-func (sh *strictHandler) DeleteChatMember(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, userId openapi_types.UUID) {
+func (sh *strictHandler) DeleteChatMember(w http.ResponseWriter, r *http.Request, id Snowflake, userId openapi_types.UUID) {
 	var request DeleteChatMemberRequestObject
 
 	request.Id = id
@@ -2461,7 +2488,7 @@ func (sh *strictHandler) DeleteChatMember(w http.ResponseWriter, r *http.Request
 }
 
 // GetMessages operation middleware
-func (sh *strictHandler) GetMessages(w http.ResponseWriter, r *http.Request, id openapi_types.UUID, params GetMessagesParams) {
+func (sh *strictHandler) GetMessages(w http.ResponseWriter, r *http.Request, id Snowflake, params GetMessagesParams) {
 	var request GetMessagesRequestObject
 
 	request.Id = id
@@ -2488,7 +2515,7 @@ func (sh *strictHandler) GetMessages(w http.ResponseWriter, r *http.Request, id 
 }
 
 // SendMessage operation middleware
-func (sh *strictHandler) SendMessage(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+func (sh *strictHandler) SendMessage(w http.ResponseWriter, r *http.Request, id Snowflake) {
 	var request SendMessageRequestObject
 
 	request.Id = id
@@ -2727,71 +2754,76 @@ func (sh *strictHandler) GetUserInfo(w http.ResponseWriter, r *http.Request, id 
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
-	"du/u/icAAP//",
+	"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",
+	"11hr/C8AAP//",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

@@ -3,11 +3,10 @@ package config
 import "time"
 
 type Config struct {
-	WSAddr                string        `env:"WS_ADDR,notEmpty"`
-	PrivateAddr           string        `env:"PRIVATE_HTTP_ADDR,notEmpty"`
-	MessengerURL          string        `env:"MESSENGER_URL,notEmpty"`
-	InternalToken         string        `env:"INTERNAL_TOKEN,notEmpty"`
-	OriginPatterns        []string      `env:"ORIGIN_PATTERNS,notEmpty" envSeparator:","`
-	AccessTTL             time.Duration `env:"ACCESS_TTL,notEmpty"`
-	MaxMessengerIdleConns int           `env:"MESSENGER_MAX_IDLE_CONNS,notEmpty"`
+	WSAddress          string        `env:"WS_ADDR,notEmpty"`
+	NATSUrl            string        `env:"NATS_URL,notEmpty"`
+	RedisAddress       string        `env:"REDIS_ADDR,notEmpty"`
+	JWTSecret          string        `env:"JWT_SECRET,notEmpty"`
+	OriginPatterns     []string      `env:"ORIGIN_PATTERNS,notEmpty" envSeparator:","`
+	GatewayPresenceTTL time.Duration `env:"GATEWAY_PRESENCE_TTL" envDefault:"15s"`
 }
