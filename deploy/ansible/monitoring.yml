@@ -1,0 +1,34 @@
+---
+- name: Запуск мониторинга
+  hosts: all
+  become: true
+
+  vars_prompt:
+    - name: grafana_admin_password
+      prompt: Пароль администратора Grafana
+      private: true
+
+  tasks:
+    - name: Каталог мониторинга создан
+      ansible.builtin.file:
+        path: /opt/quartz/monitoring
+        state: directory
+        mode: "0755"
+
+    - name: Файлы мониторинга скопированы
+      ansible.builtin.copy:
+        src: ../../monitoring/
+        dest: /opt/quartz/monitoring/
+        mode: preserve
+
+    - name: Запуск мониторинга
+      ansible.builtin.command:
+        chdir: /opt/quartz/monitoring
+        argv:
+          - docker
+          - compose
+          - up
+          - -d
+      environment:
+        GRAFANA_ADMIN_PASSWORD: "{{ grafana_admin_password }}"
+      no_log: true
