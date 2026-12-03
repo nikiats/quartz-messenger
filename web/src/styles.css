@@ -1,0 +1,65 @@
+:root {
+  font-family: Arial, sans-serif;
+  color: #000;
+  background: #fff;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+.screen {
+  display: flex;
+  justify-content: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.phone {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: min(100%, 390px);
+  min-height: 100vh;
+  min-height: 100dvh;
+  border: 1px solid #000;
+}
+
+.button {
+  display: inline-block;
+  padding: 8px 12px;
+  border: 1px solid #000;
+  background: #fff;
+  color: #000;
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.button:hover {
+  background: #000;
+  color: #fff;
+}
+
+.back {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+}
+
+.auth-form {
+  display: grid;
+  gap: 12px;
+  width: min(100% - 32px, 240px);
+}
+
+.auth-form input {
+  width: 100%;
+  padding: 8px;
+  border: 1px solid #000;
+  background: #fff;
+  color: #000;
+  font: inherit;
+}
