@@ -1,52 +1,31 @@
 <script lang="ts">
-    import { onMount } from 'svelte';
-    import Home from '../pages/Home.svelte';
-    import Login from '../pages/Login.svelte';
-    import Register from '../pages/Register.svelte';
+	import { onMount } from "svelte";
+	import Router, { router } from "svelte-spa-router";
+	import Home from "../pages/Home.svelte";
+	import Login from "../pages/Login.svelte";
+	import Register from "../pages/Register.svelte";
+	import { auth, restoreAuth } from "../features/auth/auth.svelte";
 
-    let path = $state(window.location.pathname);
+	const routes = {
+		"/": Home,
+		"/login": Login,
+		"/register": Register,
+	};
 
-    function navigate(event: MouseEvent) {
-        const target = event.target;
-        if (!(target instanceof Element)) {
-            return;
-        }
-
-        const link = target.closest('a[data-link]');
-        if (
-            !(link instanceof HTMLAnchorElement) ||
-            event.button !== 0 ||
-            event.metaKey ||
-            event.ctrlKey ||
-            event.shiftKey ||
-            event.altKey
-        ) {
-            return;
-        }
-
-        event.preventDefault();
-        window.history.pushState({}, '', link.href);
-        path = window.location.pathname;
-    }
-
-    onMount(() => {
-        function updatePath() {
-            path = window.location.pathname;
-        }
-
-        window.addEventListener('popstate', updatePath);
-        return () => window.removeEventListener('popstate', updatePath);
-    });
+	onMount(() => {
+		void restoreAuth();
+	});
 </script>
 
-<div onclick={navigate} role="presentation">
-  {#if path === '/'}
-    <Home />
-  {:else if path === '/login'}
-    <Login />
-  {:else if path === '/register'}
-    <Register />
-  {:else}
-    <h1>404 — Страница не найдена</h1>
-  {/if}
-</div>
+{#if auth.current.status === "loading"}
+	<p>Проверяем сессию...</p>
+{:else}
+	{#if auth.current.status === "error"}
+		<p role="alert">{auth.current.message}</p>
+		<button onclick={() => void restoreAuth()}>Повторить</button>
+	{/if}
+	<Router {routes} />
+	{#if !Object.hasOwn(routes, router.location)}
+		<h1>Ошибка 404: страница не найдена</h1>
+	{/if}
+{/if}

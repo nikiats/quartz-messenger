@@ -1,6 +1,7 @@
 :root {
-  font-family: Arial, sans-serif;
-  color: #000;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 16px;
+  color: #161616;
   background: #fff;
 }
 
@@ -21,45 +22,87 @@
   position: relative;
   display: grid;
   place-items: center;
-  width: min(100%, 390px);
+  width: min(100%, 56.25vh);
+  width: min(100%, 56.25dvh);
   min-height: 100vh;
   min-height: 100dvh;
-  border: 1px solid #000;
+  border: 1px solid #161616;
 }
 
 .button {
-  display: inline-block;
-  padding: 8px 12px;
-  border: 1px solid #000;
-  background: #fff;
-  color: #000;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 10px 16px;
+  border: 0;
+  background: #161616;
+  color: #fff;
   font: inherit;
+  line-height: 1.2;
   text-decoration: none;
   cursor: pointer;
 }
 
-.button:hover {
-  background: #000;
-  color: #fff;
+.button:hover:not(:disabled) {
+  background: #444;
+}
+
+.button:disabled {
+  background: #bdbdbd;
+  cursor: default;
+}
+
+.button:focus-visible,
+.auth-form input:focus-visible {
+  outline: 2px solid #161616;
+  outline-offset: 3px;
+}
+
+h1 {
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -.04em;
 }
 
 .back {
   position: absolute;
   top: 16px;
   left: 16px;
+  padding: 0;
+  background: transparent;
+  color: #161616;
+  text-decoration: underline;
+  text-decoration-color: #aaa;
+  text-underline-offset: 2px;
+}
+
+.back:hover:not(:disabled) {
+  background: transparent;
+  text-decoration-color: #161616;
 }
 
 .auth-form {
   display: grid;
-  gap: 12px;
-  width: min(100% - 32px, 240px);
+  gap: 16px;
+  width: min(100% - 32px, 380px);
 }
 
 .auth-form input {
   width: 100%;
-  padding: 8px;
-  border: 1px solid #000;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid #161616;
   background: #fff;
-  color: #000;
+  color: #161616;
   font: inherit;
+}
+
+.auth-form input:focus {
+  border-color: #161616;
+}
+
+[role="alert"] {
+  color: #a42626;
+  line-height: 1.4;
 }
