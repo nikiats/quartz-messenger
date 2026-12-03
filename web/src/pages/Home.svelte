@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { router } from "svelte-spa-router";
 	import { auth, logout } from "../features/auth/auth.svelte";
 
 	let pending = $state(false);
@@ -24,18 +25,16 @@
 <main class="screen">
 	<div class="phone">
 		<div class="welcome">
-			<h1>QUARTZ</h1>
 			{#if auth.current.status === "authenticated"}
-				<p>Вы вошли в аккаунт</p>
-				<button
-					class="button"
-					onclick={handleLogout}
-					disabled={pending}
-				>
-					Выйти
-				</button>
-				{#if error}<p role="alert">{error}</p>{/if}
+				{#if router.location === "/me"}
+					<h1>Я</h1>
+					<button class="button" onclick={handleLogout} disabled={pending}>Выйти</button>
+					{#if error}<p role="alert">{error}</p>{/if}
+				{:else}
+					<h1>Чаты</h1>
+				{/if}
 			{:else if auth.current.status === "anonymous"}
+				<h1>QUARTZ</h1>
 				<div class="actions">
 					<a class="button" href="#/register">Регистрация</a>
 					<a class="button" href="#/login">Вход</a>

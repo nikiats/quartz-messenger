@@ -1,8 +1,19 @@
 import createClient from 'openapi-fetch';
+import { writable } from 'svelte/store';
 import type { paths } from './schema';
+
+export const pendingRequests = writable(0);
 
 export const client = createClient<paths>({
 	baseUrl: '/api',
+	async fetch(request: Request, options?: RequestInit) {
+		pendingRequests.update((count) => count + 1);
+		try {
+			return await fetch(request, options);
+		} finally {
+			pendingRequests.update((count) => count - 1);
+		}
+	},
 });
 
 type AuthHandlers = {
