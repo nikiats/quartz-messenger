@@ -1,43 +1,69 @@
 <script lang="ts">
-	import { link, push } from 'svelte-spa-router';
-	import Page from '../components/Page.svelte';
-	import Form from '../components/Form.svelte';
-	import Input from '../components/Input.svelte';
-	import Button from '../components/Button.svelte';
-	import { login } from '../lib/auth.svelte.js';
-	import { clearAlert, showAlert } from '../lib/alert.svelte.js';
+	import { push } from "svelte-spa-router";
+	import { AuthApiError, login as loginRequest } from "../features/auth/api";
+	import { saveSession } from "../features/auth/auth.svelte";
 
-	let credentials = $state({ login: '', password: '' });
+	let login = $state("");
+	let password = $state("");
+	let pending = $state(false);
+	let error = $state("");
 
-	async function submit() {
+	async function submit(event: SubmitEvent) {
+		event.preventDefault();
+		if (pending) {
+			return;
+		}
+		pending = true;
+		error = "";
 		try {
-			await login(credentials.login, credentials.password);
-			clearAlert();
-			push('/');
-		} catch (err) {
-			showAlert('error', (err as Error).message);
+			const session = await loginRequest({ login, password });
+			saveSession(session);
+			await push("/");
+		} catch (cause) {
+			if (
+				cause instanceof AuthApiError &&
+				cause.code === "suspended_user"
+			) {
+				error = "Аккаунт заблокирован.";
+			} else if (cause instanceof AuthApiError && cause.status === 401) {
+				error = "Неверный логин или пароль.";
+			} else {
+				error =
+					"Не удалось войти. Проверьте соединение и попробуйте снова.";
+			}
+		} finally {
+			pending = false;
 		}
 	}
 </script>
 
-<Page title="Вход" back="/">
-	<Form onsubmit={submit}>
-		<Input placeholder="Логин" bind:value={credentials.login} required />
-		<Input placeholder="Пароль" type="password" bind:value={credentials.password} required />
-		<Button type="submit">Войти</Button>
-	</Form>
-	<p class="hint">Нет аккаунта? <a href="/signup" use:link>Создать</a></p>
-</Page>
-
-<style>
-	.hint {
-		text-align: center;
-		color: var(--text-muted);
-	}
-
-	.hint a {
-		color: var(--text);
-		font-weight: 600;
-		text-decoration: none;
-	}
-</style>
+<main class="screen">
+	<div class="phone">
+		<a class="button back" href="#/">← Назад</a>
+		<form class="auth-form" onsubmit={submit}>
+			<h1>Вход</h1>
+			<input
+				type="text"
+				name="login"
+				placeholder="Логин"
+				aria-label="Логин"
+				autocomplete="username"
+				bind:value={login}
+				required
+			/>
+			<input
+				type="password"
+				name="password"
+				placeholder="Пароль"
+				aria-label="Пароль"
+				autocomplete="current-password"
+				bind:value={password}
+				required
+			/>
+			{#if error}<p role="alert">{error}</p>{/if}
+			<button class="button" type="submit" disabled={pending}>
+				Войти
+			</button>
+		</form>
+	</div>
+</main>

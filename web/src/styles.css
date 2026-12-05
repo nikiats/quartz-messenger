@@ -1,0 +1,111 @@
+:root {
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 16px;
+  color: #161616;
+  background: #fff;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+.screen {
+  display: flex;
+  justify-content: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.phone {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: min(100%, 56.25vh);
+  width: min(100%, 56.25dvh);
+  min-height: 100vh;
+  min-height: 100dvh;
+  border: 1px solid #161616;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 10px 16px;
+  border: 1px solid #161616;
+  background: #fff;
+  color: #161616;
+  font: inherit;
+  line-height: 1.2;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.button:hover:not(:disabled) {
+  background: #f0f0f0;
+}
+
+.button:disabled {
+  border-color: #bdbdbd;
+  background: #fff;
+  color: #999;
+  cursor: default;
+}
+
+.button:focus-visible,
+.auth-form input:focus-visible {
+  outline: 2px solid #161616;
+  outline-offset: 3px;
+}
+
+h1 {
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -.04em;
+}
+
+.back {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #161616;
+  text-decoration: underline;
+  text-decoration-color: #aaa;
+  text-underline-offset: 2px;
+}
+
+.back:hover:not(:disabled) {
+  background: transparent;
+  text-decoration-color: #161616;
+}
+
+.auth-form {
+  display: grid;
+  gap: 16px;
+  width: min(100% - 32px, 380px);
+}
+
+.auth-form input {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid #161616;
+  background: #fff;
+  color: #161616;
+  font: inherit;
+}
+
+.auth-form input:focus {
+  border-color: #161616;
+}
+
+[role="alert"] {
+  color: #a42626;
+  line-height: 1.4;
+}
