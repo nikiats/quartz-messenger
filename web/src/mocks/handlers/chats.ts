@@ -3,9 +3,13 @@ import type { components } from '../../lib/api/schema';
 import { MOCK_CHATS, MOCK_MESSAGES, MOCK_MESSAGE_CURRENT_USER_ID } from '../static';
 import { getSession } from './auth';
 
+const sentMessages = new Map<string, components['schemas']['Message']>();
+const sentMessageIds = new Set<string>();
+let nextMessageId = BigInt(Date.now()) * 1_000_000n;
+
 /** Подставляет текущего пользователя в данные мока. */
 function chatForUser(chat: components['schemas']['Chat'], userId: string) {
-	if (!chat.lastMessage || chat.lastMessage.senderId !== MOCK_MESSAGE_CURRENT_USER_ID) {
+	if (!chat.lastMessage || sentMessageIds.has(chat.lastMessage.id) || chat.lastMessage.senderId !== MOCK_MESSAGE_CURRENT_USER_ID) {
 		return chat;
 	}
 	return {
@@ -61,7 +65,7 @@ export const chatHandlers = [
 			if (BigInt(message.id) >= BigInt(before)) {
 				continue;
 			}
-			if (message.senderId === MOCK_MESSAGE_CURRENT_USER_ID) {
+			if (!sentMessageIds.has(message.id) && message.senderId === MOCK_MESSAGE_CURRENT_USER_ID) {
 				messages.push({ ...message, senderId: session.userId });
 			} else {
 				messages.push(message);
@@ -71,5 +75,46 @@ export const chatHandlers = [
 			}
 		}
 		return HttpResponse.json({ messages: messages.slice(0, limit), hasMore: messages.length > limit });
+	}),
+
+	http.post('/api/chats/:id/messages', async ({ params, request }) => {
+		const session = getSession(request);
+		if (!session) {
+			return HttpResponse.json({ code: 'authorization_failed', message: 'authorization failed' }, { status: 401 });
+		}
+		const chat = MOCK_CHATS.find((item) => item.id === params.id);
+		if (!chat) {
+			return HttpResponse.json({ code: 'chat_not_found', message: 'chat not found' }, { status: 404 });
+		}
+		const body = await request.json() as components['schemas']['SendMessage'];
+		if (!body.clientMessageId || !body.content?.text || body.content.text.length > 1000) {
+			return HttpResponse.json({ code: 'invalid_request', message: 'invalid message' }, { status: 400 });
+		}
+		const requestKey = `${session.userId}:${chat.id}:${body.clientMessageId}`;
+		const existing = sentMessages.get(requestKey);
+		if (existing) {
+			return HttpResponse.json(existing, { status: 201 });
+		}
+
+		const message: components['schemas']['Message'] = {
+			id: String(++nextMessageId),
+			chatId: chat.id,
+			senderId: session.userId,
+			content: body.content,
+			sentAt: new Date().toISOString(),
+		};
+		if (!MOCK_MESSAGES[chat.id]) {
+			MOCK_MESSAGES[chat.id] = [];
+		}
+		MOCK_MESSAGES[chat.id].push(message);
+		sentMessages.set(requestKey, message);
+		sentMessageIds.add(message.id);
+		chat.lastMessage = {
+			id: message.id,
+			senderId: message.senderId,
+			preview: message.content.text,
+			sentAt: message.sentAt,
+		};
+		return HttpResponse.json(message, { status: 201 });
 	}),
 ];

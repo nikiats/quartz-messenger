@@ -31,3 +31,15 @@ export async function getMessages(id: string, before: string) {
 	}
 	return data;
 }
+
+/** Отправляет сообщение в чат. */
+export async function sendMessage(id: string, clientMessageId: string, text: string) {
+	const { data, response } = await client.POST('/chats/{id}/messages', {
+		params: { path: { id } },
+		body: { clientMessageId, content: { text } },
+	});
+	if (!response.ok || !data) {
+		throw new Error('Не удалось отправить сообщение');
+	}
+	return data;
+}

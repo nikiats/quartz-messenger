@@ -1,20 +1,29 @@
 <script lang="ts">
 	import { tick, untrack } from "svelte";
 	import IconChevronLeft from "@tabler/icons-svelte/icons/chevron-left";
+	import IconArrowUp from "@tabler/icons-svelte/icons/arrow-up";
 	import type { components } from "../../lib/api/schema";
 	import { auth } from "../auth/auth.svelte";
 	import { notifyError } from "../../lib/api/client";
 	import { settings } from "../../settings";
-	import { getChat, getMessages } from "./api";
+	import { getChat, getMessages, sendMessage } from "./api";
+
+	type ChatMessage = components["schemas"]["Message"] & {
+		localId?: string;
+		sending?: boolean;
+		failed?: boolean;
+	};
 
 	let { params }: { params: { id: string } } = $props();
 	let chat = $state<components["schemas"]["Chat"] | null>(null);
-	let messages = $state<components["schemas"]["Message"][]>([]);
+	let messages = $state<ChatMessage[]>([]);
+	let messageText = $state("");
 	let hasMore = $state(false);
 	let loading = $state(false);
 	let failed = $state(false);
 	let loadMoreFailed = $state(false);
 	let messageList: HTMLDivElement;
+	let messageInput = $state<HTMLTextAreaElement>();
 	let requestId = 0;
 	const timeFormat = new Intl.DateTimeFormat("ru-RU", {
 		hour: "2-digit",
@@ -96,11 +105,65 @@
 		}
 	}
 
+	/** Подстраивает высоту поля под текст. */
+	function resizeMessageInput() {
+		if (!messageInput) {
+			return;
+		}
+		messageInput.style.height = "auto";
+		const borderHeight = messageInput.offsetHeight - messageInput.clientHeight;
+		messageInput.style.height = `${messageInput.scrollHeight + borderHeight}px`;
+	}
+
+	/** Показывает сообщение и отправляет его на сервер. */
+	async function submitMessage(event: SubmitEvent) {
+		event.preventDefault();
+		const text = messageText.trim();
+		if (!text || !chat || auth.current.status !== "authenticated") {
+			return;
+		}
+
+		const id = chat.id;
+		const currentRequest = requestId;
+		const localId = crypto.randomUUID();
+		const message: ChatMessage = {
+			id: localId,
+			localId,
+			sending: true,
+			chatId: id,
+			senderId: auth.current.userId,
+			content: { text },
+			sentAt: new Date().toISOString(),
+		};
+		messages = [...messages, message];
+		messageText = "";
+		if (messageInput) {
+			messageInput.style.height = "";
+		}
+		void tick().then(() => {
+			if (currentRequest === requestId) {
+				messageList.scrollTop = messageList.scrollHeight;
+			}
+		});
+
+		try {
+			const sent = await sendMessage(id, localId, text);
+			if (currentRequest === requestId) {
+				messages = messages.map((item) => item.localId === localId ? { ...sent, localId } : item);
+			}
+		} catch {
+			if (currentRequest === requestId) {
+				messages = messages.map((item) => item.localId === localId ? { ...item, sending: false, failed: true } : item);
+			}
+		}
+	}
+
 	$effect(() => {
 		const id = params.id;
 		const currentRequest = ++requestId;
 		chat = null;
 		messages = [];
+		messageText = "";
 		hasMore = false;
 		failed = false;
 		loadMoreFailed = false;
@@ -144,14 +207,28 @@
 				{#if messages.length === 0}
 					<p class="empty">Пока нет сообщений</p>
 				{/if}
-				{#each messages as message (message.id)}
-					<div class="message" class:own={auth.current.status === "authenticated" && message.senderId === auth.current.userId}>
+				{#each messages as message (message.localId ?? message.id)}
+					<div class="message" class:own={auth.current.status === "authenticated" && message.senderId === auth.current.userId} class:failed={message.failed}>
 						<p>{message.content.text}</p>
-						<time datetime={message.sentAt}>{timeFormat.format(new Date(message.sentAt))}</time>
+						{#if message.failed}<span class="send-error">Не отправлено</span>{/if}
+						<div class="message-meta">
+							<time datetime={message.sentAt}>{timeFormat.format(new Date(message.sentAt))}</time>
+							{#if auth.current.status === "authenticated" && message.senderId === auth.current.userId && !message.failed}
+								<span class="message-status" class:sending={message.sending} role="img" aria-label={message.sending ? "Отправляется" : "Отправлено на сервер"}></span>
+							{/if}
+						</div>
 					</div>
 				{/each}
 			{/if}
 		</div>
+		{#if chat && auth.current.status === "authenticated"}
+			<form class="composer" onsubmit={submitMessage}>
+				<textarea aria-label="Сообщение" placeholder="Сообщение" maxlength="1000" rows="1" bind:this={messageInput} bind:value={messageText} oninput={resizeMessageInput}></textarea>
+				<button type="submit" aria-label="Отправить сообщение" disabled={!messageText.trim()}>
+					<IconArrowUp size={22} stroke={2.5} />
+				</button>
+			</form>
+		{/if}
 	</div>
 </main>
 
@@ -243,11 +320,97 @@
 		background: #55574f;
 	}
 
-	.message time {
+	.message.failed {
+		background: #802f35;
+	}
+
+	.send-error {
 		display: block;
 		margin-top: 4px;
+		color: #ffd5d5;
+		font-size: 11px;
+	}
+
+	.message-meta {
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 5px;
+		margin-top: 4px;
+	}
+
+	.message time {
 		color: #d1cfc7;
 		font-size: 11px;
-		text-align: right;
+	}
+
+	.message-status {
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: #a1a19b;
+	}
+
+	.message-status.sending {
+		background: #ffa553;
+	}
+
+	.composer {
+		display: flex;
+		flex: none;
+		align-items: flex-end;
+		gap: 10px;
+		width: 100%;
+		padding: 12px 24px max(12px, env(safe-area-inset-bottom));
+		background: #171818;
+	}
+
+	.composer textarea {
+		flex: 1;
+		min-width: 0;
+		min-height: 44px;
+		max-height: 160px;
+		padding: 10px 16px;
+		border: 1px solid #393a37;
+		border-radius: 22px;
+		background: #252624;
+		color: #f0efeb;
+		font: inherit;
+		line-height: 22px;
+		overflow-x: hidden;
+		overflow-y: auto;
+		resize: none;
+	}
+
+	.composer textarea::placeholder {
+		color: #a1a19b;
+	}
+
+	.composer button {
+		display: grid;
+		flex: none;
+		place-items: center;
+		width: 44px;
+		height: 44px;
+		border: 0;
+		border-radius: 50%;
+		background: #c5c3bb;
+		color: #1b1b19;
+		cursor: pointer;
+	}
+
+	.composer button:disabled {
+		background: #30312f;
+		color: #80817d;
+		cursor: default;
+	}
+
+	.composer textarea:focus {
+		outline: none;
+	}
+
+	.composer button:focus-visible {
+		outline: 2px solid #d1cfc7;
+		outline-offset: 2px;
 	}
 </style>

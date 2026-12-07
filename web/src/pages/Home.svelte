@@ -15,6 +15,7 @@
 	let saving = $state(false);
 	let visibleName = $state("");
 	let username = $state("");
+	let profileUserId = $derived(auth.current.status === "authenticated" ? auth.current.userId : null);
 
 	/** Загружает профиль текущего пользователя. */
 	async function loadProfile(userId: string) {
@@ -39,10 +40,10 @@
 	}
 
 	$effect(() => {
-		if (router.location === "/me" && auth.current.status === "authenticated") {
+		if (router.location === "/me" && profileUserId) {
 			profile = null;
 			editing = false;
-			void loadProfile(auth.current.userId);
+			void loadProfile(profileUserId);
 		}
 	});
 
