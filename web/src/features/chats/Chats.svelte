@@ -34,7 +34,9 @@
 <section class="chats">
 	<h1>Чаты</h1>
 	{#if loading}
-		<p>Загружаем чаты...</p>
+		<div class="loading" role="status" aria-label="Загружаем чаты">
+			<span class="loading-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+		</div>
 	{:else if error}
 		<button class="button" onclick={loadChats}>Повторить</button>
 	{:else if chats.length === 0}
@@ -43,6 +45,7 @@
 		<ul>
 			{#each chats as chat (chat.id)}
 				<li>
+					<a href={`#/chats/${chat.id}`}>
 					<div class="avatar" aria-hidden="true"></div>
 					<div class="chat-content">
 						<strong>{chat.title || "Чат"}</strong>
@@ -55,6 +58,7 @@
 							{timeFormat.format(new Date(chat.lastMessage.sentAt))}
 						</time>
 					{/if}
+					</a>
 				</li>
 			{/each}
 		</ul>
@@ -84,6 +88,13 @@
 		margin-top: 16px;
 	}
 
+	.loading {
+		display: grid;
+		place-items: center;
+		padding: 24px;
+		color: #a1a19b;
+	}
+
 	.chats ul {
 		list-style: none;
 		padding: 0;
@@ -92,11 +103,21 @@
 
 	.chats li {
 		position: relative;
+	}
+
+	.chats li a {
 		display: flex;
 		align-items: center;
 		gap: 14px;
 		min-height: 80px;
 		padding: 10px 24px;
+		color: inherit;
+		text-decoration: none;
+	}
+
+	.chats li a:focus-visible {
+		outline: 2px solid #d1cfc7;
+		outline-offset: -2px;
 	}
 
 	.chats li + li::before {

@@ -54,7 +54,7 @@ function readProfiles(): components['schemas']['User'][] {
 }
 
 /** Находит активную сессию по access токену. */
-function getSession(request: Request): MockSession | undefined {
+export function getSession(request: Request): MockSession | undefined {
 	const token = request.headers.get('Authorization')?.replace(/^Bearer /, '') ?? '';
 	return readSessions().find((session) =>
 		session.accessTokens.includes(token) && !session.revoked && !tokenExpired(token)

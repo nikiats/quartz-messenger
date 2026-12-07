@@ -28,21 +28,73 @@ export const MOCK_PROFILES: components['schemas']['User'][] = [
 	},
 ];
 
-export const MOCK_CHATS: components['schemas']['Chat'][] = [
-	...Array.from({ length: 3 }, (_, index) => ({
-		id: String(index + 1),
-		type: 'private' as const,
-		title: `Чат ${index + 1}`,
-	})),
-	...Array.from({ length: 47 }, (_, index) => ({
-		id: String(index + 4),
-		type: 'private' as const,
-		title: `Недействительный чат ${index + 4}`,
+const MESSAGE_WORDS = [
+	'lorem', 'ipsum', 'dolor', 'sit', 'amet', 'consectetur', 'adipiscing',
+	'elit', 'integer', 'tempor', 'nunc', 'vitae', 'volutpat', 'felis',
+	'aliquam', 'semper', 'mauris', 'lacus', 'magna', 'porta',
+];
+
+export const MOCK_MESSAGE_CURRENT_USER_ID = MOCK_USERS[0].id;
+const MOCK_MESSAGE_OTHER_USER_ID = '00000000-0000-4000-8000-000000000003';
+const MESSAGES_PER_CHAT = 100;
+
+function createMessages(chatNumber: number): components['schemas']['Message'][] {
+	const messages: components['schemas']['Message'][] = [];
+
+	for (let index = 0; index < MESSAGES_PER_CHAT; index++) {
+		const wordCount = 3 + (index + chatNumber) % 16;
+		const words: string[] = [];
+		for (let wordIndex = 0; wordIndex < wordCount; wordIndex++) {
+			const position = (index + chatNumber + wordIndex) % MESSAGE_WORDS.length;
+			words.push(MESSAGE_WORDS[position]);
+		}
+
+		let senderId = MOCK_MESSAGE_OTHER_USER_ID;
+		if (Math.random() < 0.5) {
+			senderId = MOCK_MESSAGE_CURRENT_USER_ID;
+		}
+		messages.push({
+			id: String(chatNumber * 1000 + index + 1),
+			chatId: String(chatNumber),
+			senderId,
+			content: { text: `${words.join(' ')}.` },
+			sentAt: new Date(Date.UTC(2026, 0, 1, 10, index * 5)).toISOString(),
+		});
+	}
+	return messages;
+}
+
+export const MOCK_MESSAGES: Record<string, components['schemas']['Message'][]> = {};
+export const MOCK_CHATS: components['schemas']['Chat'][] = [];
+
+for (let chatNumber = 1; chatNumber <= 3; chatNumber++) {
+	const id = String(chatNumber);
+	const messages = createMessages(chatNumber);
+	const lastMessage = messages[messages.length - 1];
+	MOCK_MESSAGES[id] = messages;
+	MOCK_CHATS.push({
+		id,
+		type: 'private',
+		title: `Чат ${chatNumber}`,
 		lastMessage: {
-			id: String(index + 1),
-			senderId: MOCK_USERS[0].id,
+			id: lastMessage.id,
+			senderId: lastMessage.senderId,
+			preview: lastMessage.content.text,
+			sentAt: lastMessage.sentAt,
+		},
+	});
+}
+
+for (let chatNumber = 4; chatNumber <= 50; chatNumber++) {
+	MOCK_CHATS.push({
+		id: String(chatNumber),
+		type: 'private',
+		title: `Недействительный чат ${chatNumber}`,
+		lastMessage: {
+			id: String(chatNumber - 3),
+			senderId: MOCK_MESSAGE_CURRENT_USER_ID,
 			preview: 'Тестовое сообщение',
 			sentAt: '2026-01-01T12:00:00Z',
 		},
-	})),
-];
+	});
+}

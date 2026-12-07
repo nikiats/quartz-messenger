@@ -1,12 +1,12 @@
 <script lang="ts">
 	import { onMount } from "svelte";
-	import IconSquareRotated from "@tabler/icons-svelte/icons/square-rotated";
 	import IconMessageCircle from "@tabler/icons-svelte/icons/message-circle";
 	import IconUser from "@tabler/icons-svelte/icons/user";
 	import Router, { router } from "svelte-spa-router";
 	import Home from "../pages/Home.svelte";
 	import Login from "../pages/Login.svelte";
 	import Register from "../pages/Register.svelte";
+	import Chat from "../features/chats/Chat.svelte";
 	import { auth, restoreAuth } from "../features/auth/auth.svelte";
 	import { errorNotice, notifyError, pendingRequests } from "../lib/api/client";
 
@@ -15,6 +15,7 @@
 		"/me": Home,
 		"/login": Login,
 		"/register": Register,
+		"/chats/:id": Chat,
 	};
 
 	onMount(() => {
@@ -64,12 +65,12 @@
 		<button class="button" onclick={() => void restoreAuth()}>Повторить</button>
 	{/if}
 	<Router {routes} />
-	{#if !Object.hasOwn(routes, router.location)}
+	{#if !Object.hasOwn(routes, router.location) && !/^\/chats\/[^/]+$/.test(router.location)}
 		<h1>Ошибка 404: страница не найдена</h1>
 	{/if}
 {/if}
 
-{#if auth.current.status === "authenticated"}
+{#if auth.current.status === "authenticated" && !router.location.startsWith("/chats/")}
 	<nav class="tabs" aria-label="Основная навигация">
 		<a href="#/" aria-label="Чаты" aria-current={router.location === "/" ? "page" : undefined}>
 			<IconMessageCircle size={24} stroke={1.8} />
@@ -82,9 +83,9 @@
 	</nav>
 {/if}
 
-{#if $pendingRequests > 0}
+{#if $pendingRequests > 0 && router.location !== "/me" && !router.location.startsWith("/chats/")}
 	<div class="loading" class:with-tabs={auth.current.status === "authenticated"} role="status" aria-label="Загрузка">
-		<IconSquareRotated size={36} stroke={1.8} />
+		<span class="loading-dots" aria-hidden="true"><span></span><span></span><span></span></span>
 	</div>
 {/if}
 
@@ -166,33 +167,22 @@
 		z-index: 1;
 		display: grid;
 		place-items: center;
-		width: 44px;
-		height: 44px;
-		border-radius: 50%;
+		width: 54px;
+		height: 36px;
+		border-radius: 12px;
 		background: #30312f;
 		color: #d1cfc7;
 		transform: translateX(-50%);
 		pointer-events: none;
 	}
 
-	.loading :global(svg) {
-		animation: spin 1s linear infinite;
-	}
-
 	.loading.with-tabs {
 		bottom: calc(84px + env(safe-area-inset-bottom));
-	}
-
-	@keyframes spin {
-		to { transform: rotate(360deg); }
 	}
 
 	@media (prefers-reduced-motion: reduce) {
 		.error-notice {
 			animation: none;
-		}
-		.loading :global(svg) {
-			animation-duration: 3s;
 		}
 	}
 </style>

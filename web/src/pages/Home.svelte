@@ -110,7 +110,9 @@
 			{#if auth.current.status === "authenticated"}
 				{#if router.location === "/me"}
 					{#if profileLoading}
-						<p>Загружаем профиль...</p>
+						<div role="status" aria-label="Загружаем профиль">
+							<span class="loading-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+						</div>
 					{:else if profile}
 						<div class="profile-avatar" aria-hidden="true"><IconUser size={38} stroke={1.4} /></div>
 						<div class="profile-title">
@@ -150,7 +152,9 @@
 					{:else if profileError}
 						<button class="button" onclick={() => void loadProfile(auth.current.status === "authenticated" ? auth.current.userId : "")}>Повторить</button>
 					{/if}
-					<button class="button logout" onclick={handleLogout} disabled={pending}>Выйти</button>
+					{#if profile && !profileLoading}
+						<button class="button logout" onclick={handleLogout} disabled={pending}>Выйти</button>
+					{/if}
 				{:else}
 					<Chats />
 				{/if}
@@ -178,7 +182,9 @@
 
 	.welcome.chat-list {
 		align-self: start;
+		grid-template-columns: minmax(0, 1fr);
 		width: 100%;
+		min-width: 0;
 	}
 
 	.welcome.profile-page {
