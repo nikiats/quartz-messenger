@@ -2,6 +2,7 @@
 	import { onMount } from "svelte";
 	import type { components } from "../../lib/api/schema";
 	import { getChats } from "./api";
+	import { notifyError } from "../../lib/api/client";
 
 	let chats = $state<components["schemas"]["Chat"][]>([]);
 	let loading = $state(true);
@@ -19,6 +20,7 @@
 			chats = await getChats();
 		} catch {
 			error = "Не удалось загрузить чаты";
+			notifyError(error);
 		} finally {
 			loading = false;
 		}
@@ -34,7 +36,6 @@
 	{#if loading}
 		<p>Загружаем чаты...</p>
 	{:else if error}
-		<p role="alert">{error}</p>
 		<button class="button" onclick={loadChats}>Повторить</button>
 	{:else if chats.length === 0}
 		<p>Пока нет чатов</p>
@@ -63,17 +64,24 @@
 <style>
 	.chats {
 		width: 100%;
-		padding: 16px 0 72px;
+		padding: 32px 0 calc(100px + env(safe-area-inset-bottom));
 	}
 
 	.chats h1 {
-		margin-bottom: 16px;
-		padding: 0 16px;
+		margin-bottom: 24px;
+		padding: 0 24px;
+		font-size: 30px;
+		font-weight: 700;
+		letter-spacing: -0.035em;
 	}
 
 	.chats > p,
 	.chats > .button {
-		margin-left: 16px;
+		margin-left: 24px;
+	}
+
+	.chats > .button {
+		margin-top: 16px;
 	}
 
 	.chats ul {
@@ -83,34 +91,61 @@
 	}
 
 	.chats li {
+		position: relative;
 		display: flex;
 		align-items: center;
-		gap: 12px;
-		padding: 12px 16px;
-		border-bottom: 1px solid #ddd;
+		gap: 14px;
+		min-height: 80px;
+		padding: 10px 24px;
+	}
+
+	.chats li + li::before {
+		position: absolute;
+		top: 0;
+		right: 0;
+		left: 0;
+		height: 1px;
+		background: #30312f;
+		content: "";
 	}
 
 	.avatar {
 		flex: none;
-		width: 48px;
-		height: 48px;
-		border: 1px solid #161616;
+		width: 54px;
+		height: 54px;
+		border: 1px solid #4d4e49;
 		border-radius: 50%;
+		background: #30312e;
 	}
 
 	.chat-content {
 		flex: 1;
 		min-width: 0;
+		padding: 12px 0;
+	}
+
+	.chat-content strong {
+		display: block;
+		overflow: hidden;
+		font-size: 16px;
+		font-weight: 600;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 
 	.chats time {
-		align-self: start;
-		color: #777;
-		font-size: 14px;
+		align-self: flex-start;
+		padding-top: 17px;
+		color: #969791;
+		font-size: 12px;
 	}
 
 	.chats li p {
-		margin-top: 4px;
-		color: #777;
+		overflow: hidden;
+		margin-top: 6px;
+		color: #a1a19b;
+		font-size: 14px;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 </style>

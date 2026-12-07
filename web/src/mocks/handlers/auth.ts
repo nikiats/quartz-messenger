@@ -1,6 +1,7 @@
 import { http, HttpResponse } from 'msw';
 import type { RegisterCredentials, SessionCredentials } from '../../features/auth/types';
-import { MOCK_USERS } from '../static';
+import type { components } from '../../lib/api/schema';
+import { MOCK_PROFILES, MOCK_USERS } from '../static';
 
 type MockUser = {
 	id: string;
@@ -20,6 +21,7 @@ type MockSession = {
 
 const USERS_STORAGE_KEY = 'quartz.mock.users';
 const SESSIONS_STORAGE_KEY = 'quartz.mock.sessions';
+const PROFILES_STORAGE_KEY = 'quartz.mock.profiles';
 const ACCESS_TOKEN_LIFETIME_SECONDS = 60 * 60;
 const REFRESH_TOKEN_LIFETIME_SECONDS = 30 * 24 * 60 * 60;
 const MIN_LOGIN_LENGTH = 3;
@@ -43,6 +45,20 @@ function saveUsers(users: MockUser[]) {
 
 function saveSessions(sessions: MockSession[]) {
 	localStorage.setItem(SESSIONS_STORAGE_KEY, JSON.stringify(sessions));
+}
+
+/** Читает сохранённые профили или начальные данные. */
+function readProfiles(): components['schemas']['User'][] {
+	const stored = localStorage.getItem(PROFILES_STORAGE_KEY);
+	return stored ? JSON.parse(stored) : [...MOCK_PROFILES];
+}
+
+/** Находит активную сессию по access токену. */
+function getSession(request: Request): MockSession | undefined {
+	const token = request.headers.get('Authorization')?.replace(/^Bearer /, '') ?? '';
+	return readSessions().find((session) =>
+		session.accessTokens.includes(token) && !session.revoked && !tokenExpired(token)
+	);
 }
 
 function error(status: number, code: string, message: string) {
@@ -103,6 +119,40 @@ async function readCredentials(request: Request): Promise<RegisterCredentials | 
 }
 
 export const authHandlers = [
+	http.get('/api/users/:id', ({ request, params }) => {
+		if (!getSession(request)) {
+			return error(401, 'authorization_failed', 'authorization failed');
+		}
+		const user = readUsers().find((item) => item.id === params.id);
+		if (!user) {
+			return error(404, 'user_not_found', 'user not found');
+		}
+		const profile = readProfiles().find((item) => item.userId === user.id);
+		return HttpResponse.json(profile ?? { userId: user.id });
+	}),
+
+	http.patch('/api/profile', async ({ request }) => {
+		const session = getSession(request);
+		if (!session) {
+			return error(401, 'authorization_failed', 'authorization failed');
+		}
+		const changes = await request.json() as components['schemas']['ProfileEdit'];
+		const profiles = readProfiles();
+		if (changes.username && profiles.some((profile) =>
+			profile.userId !== session.userId && profile.username === changes.username
+		)) {
+			return error(409, 'username_taken', 'username already taken');
+		}
+		let profile = profiles.find((item) => item.userId === session.userId);
+		if (!profile) {
+			profile = { userId: session.userId };
+			profiles.push(profile);
+		}
+		Object.assign(profile, changes);
+		localStorage.setItem(PROFILES_STORAGE_KEY, JSON.stringify(profiles));
+		return new HttpResponse(null, { status: 200 });
+	}),
+
 	http.post('/api/users', async ({ request }) => {
 		const credentials = await readCredentials(request);
 		if (!credentials) {

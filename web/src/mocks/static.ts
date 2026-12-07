@@ -15,6 +15,19 @@ export const MOCK_USERS = [
 	},
 ];
 
+export const MOCK_PROFILES: components['schemas']['User'][] = [
+	{
+		userId: MOCK_USERS[0].id,
+		username: 'testuser',
+		visibleName: 'Тестовый пользователь',
+	},
+	{
+		userId: MOCK_USERS[1].id,
+		username: 'suspended',
+		visibleName: 'Заблокированный пользователь',
+	},
+];
+
 export const MOCK_CHATS: components['schemas']['Chat'][] = [
 	...Array.from({ length: 3 }, (_, index) => ({
 		id: String(index + 1),

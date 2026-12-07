@@ -3,6 +3,14 @@ import { writable } from 'svelte/store';
 import type { paths } from './schema';
 
 export const pendingRequests = writable(0);
+export const errorNotice = writable<{ id: number; message: string } | null>(null);
+
+let noticeId = 0;
+
+/** Показывает сообщение об ошибке. */
+export function notifyError(message: string) {
+	errorNotice.set({ id: ++noticeId, message });
+}
 
 export const client = createClient<paths>({
 	baseUrl: '/api',

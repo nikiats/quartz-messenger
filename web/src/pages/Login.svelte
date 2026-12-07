@@ -2,11 +2,11 @@
 	import { push } from "svelte-spa-router";
 	import { AuthApiError, login as loginRequest } from "../features/auth/api";
 	import { saveSession } from "../features/auth/auth.svelte";
+	import { notifyError } from "../lib/api/client";
 
 	let login = $state("");
 	let password = $state("");
 	let pending = $state(false);
-	let error = $state("");
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
@@ -14,12 +14,12 @@
 			return;
 		}
 		pending = true;
-		error = "";
 		try {
 			const session = await loginRequest({ login, password });
 			saveSession(session);
 			await push("/");
 		} catch (cause) {
+			let error: string;
 			if (
 				cause instanceof AuthApiError &&
 				cause.code === "suspended_user"
@@ -31,6 +31,7 @@
 				error =
 					"Не удалось войти. Проверьте соединение и попробуйте снова.";
 			}
+			notifyError(error);
 		} finally {
 			pending = false;
 		}
@@ -38,29 +39,34 @@
 </script>
 
 <main class="screen">
-	<div class="phone">
+	<div class="phone auth-phone">
 		<a class="button back" href="#/">← Назад</a>
 		<form class="auth-form" onsubmit={submit}>
 			<h1>Вход</h1>
+			<div class="auth-field">
+			<label for="login">Логин</label>
 			<input
+				id="login"
 				type="text"
 				name="login"
-				placeholder="Логин"
 				aria-label="Логин"
 				autocomplete="username"
 				bind:value={login}
 				required
 			/>
+			</div>
+			<div class="auth-field">
+			<label for="password">Пароль</label>
 			<input
+				id="password"
 				type="password"
 				name="password"
-				placeholder="Пароль"
 				aria-label="Пароль"
 				autocomplete="current-password"
 				bind:value={password}
 				required
 			/>
-			{#if error}<p role="alert">{error}</p>{/if}
+			</div>
 			<button class="button" type="submit" disabled={pending}>
 				Войти
 			</button>
