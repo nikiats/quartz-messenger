@@ -22,7 +22,11 @@ export function readSession(): SessionCredentials | null {
 	if (!('sessionId' in session) || typeof session.sessionId !== 'string') {
 		return null;
 	}
-	return { token: session.token, refreshToken: session.refreshToken, sessionId: session.sessionId };
+	return {
+		token: session.token,
+		refreshToken: session.refreshToken,
+		sessionId: session.sessionId 
+	};
 }
 
 /**

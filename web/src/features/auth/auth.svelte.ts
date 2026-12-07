@@ -10,7 +10,7 @@ type AuthState =
 	| { status: 'authenticated'; userId: string }
 	| { status: 'error'; message: string };
 
-/** Состояние авторизации для компонентов приложения. */
+/** Состояние авторизации для компонентов. */
 export const auth = $state<{ current: AuthState }>({
 	current: { status: 'loading' }
 });

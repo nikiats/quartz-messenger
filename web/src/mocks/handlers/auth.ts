@@ -1,5 +1,6 @@
 import { http, HttpResponse } from 'msw';
 import type { RegisterCredentials, SessionCredentials } from '../../features/auth/types';
+import { MOCK_USERS } from '../static';
 
 type MockUser = {
 	id: string;
@@ -16,21 +17,6 @@ type MockSession = {
 	refreshExpiresAt: number;
 	revoked: boolean;
 };
-
-const MOCK_USERS: MockUser[] = [
-	{
-		id: '00000000-0000-4000-8000-000000000001',
-		login: 'testuser',
-		password: 'password123',
-		suspended: false,
-	},
-	{
-		id: '00000000-0000-4000-8000-000000000002',
-		login: 'suspended',
-		password: 'password123',
-		suspended: true,
-	},
-];
 
 const USERS_STORAGE_KEY = 'quartz.mock.users';
 const SESSIONS_STORAGE_KEY = 'quartz.mock.sessions';
