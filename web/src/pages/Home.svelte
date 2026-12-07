@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { router } from "svelte-spa-router";
 	import IconUser from "@tabler/icons-svelte/icons/user";
-	import IconSquareRotated from "@tabler/icons-svelte/icons/square-rotated";
 	import { auth, logout } from "../features/auth/auth.svelte";
 	import Chats from "../features/chats/Chats.svelte";
 	import { client, notifyError } from "../lib/api/client";
@@ -111,8 +110,22 @@
 			{#if auth.current.status === "authenticated"}
 				{#if router.location === "/me"}
 					{#if profileLoading}
-						<div role="status" aria-label="Загружаем профиль">
-							<span class="loading-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+						<div class="profile-placeholder" role="status" aria-label="Загружаем профиль">
+							<div class="skeleton placeholder-avatar" aria-hidden="true"></div>
+							<div class="placeholder-name" aria-hidden="true">
+								<div class="skeleton placeholder-name-line"></div>
+								<div class="skeleton placeholder-username"></div>
+							</div>
+							<div class="placeholder-fields" aria-hidden="true">
+								{#each [1, 2] as placeholder}
+									<div class="profile-field">
+										<div class="skeleton placeholder-label"></div>
+										<div class="skeleton placeholder-value"></div>
+									</div>
+								{/each}
+							</div>
+							<div class="skeleton placeholder-button" aria-hidden="true"></div>
+							<div class="skeleton placeholder-button" aria-hidden="true"></div>
 						</div>
 					{:else if profile}
 						<div class="profile-avatar" aria-hidden="true"><IconUser size={38} stroke={1.4} /></div>
@@ -160,7 +173,7 @@
 					<Chats />
 				{/if}
 			{:else if auth.current.status === "anonymous"}
-				<div class="brand-mark" aria-hidden="true"><IconSquareRotated size={38} stroke={1.5} /></div>
+				<div class="brand-mark" aria-hidden="true"><img src="/logo.png" alt="" /></div>
 				<div class="brand-title">
 					<h1>Quartz</h1>
 				</div>
@@ -195,8 +208,58 @@
 		padding: 32px 0 calc(110px + env(safe-area-inset-bottom));
 	}
 
-	.profile-avatar,
-	.brand-mark {
+	.profile-placeholder {
+		display: grid;
+		justify-items: center;
+		gap: 16px;
+		width: 100%;
+	}
+
+	.placeholder-avatar {
+		width: 84px;
+		height: 84px;
+		border-radius: 50%;
+	}
+
+	.placeholder-name {
+		display: grid;
+		justify-items: center;
+		gap: 8px;
+	}
+
+	.placeholder-name-line {
+		width: 150px;
+		height: 22px;
+	}
+
+	.placeholder-username {
+		width: 100px;
+		height: 14px;
+	}
+
+	.placeholder-fields {
+		width: 100%;
+		padding: 4px 0;
+	}
+
+	.placeholder-label {
+		width: 90px;
+		height: 13px;
+	}
+
+	.placeholder-value {
+		align-self: center;
+		width: 55%;
+		height: 16px;
+	}
+
+	.placeholder-button {
+		width: 100%;
+		height: 50px;
+		border-radius: 16px;
+	}
+
+	.profile-avatar {
 		display: grid;
 		place-items: center;
 		width: 84px;
@@ -208,9 +271,14 @@
 	}
 
 	.brand-mark {
-		width: 76px;
-		height: 76px;
-		border-radius: 25px;
+		width: 100px;
+		height: 136px;
+	}
+
+	.brand-mark img {
+		width: 100%;
+		height: 100%;
+		object-fit: contain;
 	}
 
 	.profile-title,
@@ -324,7 +392,7 @@
 	.actions {
 		display: grid;
 		grid-template-columns: 1fr;
-		gap: 8px;
+		gap: 16px;
 		width: 100%;
 	}
 

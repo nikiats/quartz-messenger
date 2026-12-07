@@ -59,7 +59,18 @@
 </script>
 
 {#if auth.current.status === "loading"}
-	<p>Проверяем сессию...</p>
+	<main class="screen">
+		<div class="phone">
+			<div class="startup-placeholder" role="status" aria-label="Проверяем сессию">
+				<div class="skeleton startup-avatar" aria-hidden="true"></div>
+				<div class="skeleton startup-title" aria-hidden="true"></div>
+				<div class="startup-actions" aria-hidden="true">
+					<div class="skeleton startup-button"></div>
+					<div class="skeleton startup-button"></div>
+				</div>
+			</div>
+		</div>
+	</main>
 {:else}
 	{#if auth.current.status === "error"}
 		<button class="button" onclick={() => void restoreAuth()}>Повторить</button>
@@ -71,7 +82,7 @@
 {/if}
 
 {#if auth.current.status === "authenticated" && !router.location.startsWith("/chats/")}
-	<nav class="tabs" aria-label="Основная навигация">
+	<nav class="tabs" class:profile-active={router.location === "/me"} class:has-active={router.location === "/" || router.location === "/me"} aria-label="Основная навигация">
 		<a href="#/" aria-label="Чаты" aria-current={router.location === "/" ? "page" : undefined}>
 			<IconMessageCircle size={24} stroke={1.8} />
 			<span>Чаты</span>
@@ -83,7 +94,7 @@
 	</nav>
 {/if}
 
-{#if $pendingRequests > 0 && router.location !== "/me" && !router.location.startsWith("/chats/")}
+{#if $pendingRequests > 0 && router.location !== "/me" && !router.location.startsWith("/chats/") && !(router.location === "/" && auth.current.status === "authenticated")}
 	<div class="loading" class:with-tabs={auth.current.status === "authenticated"} role="status" aria-label="Загрузка">
 		<span class="loading-dots" aria-hidden="true"><span></span><span></span><span></span></span>
 	</div>
@@ -96,6 +107,37 @@
 {/if}
 
 <style>
+	.startup-placeholder {
+		display: grid;
+		justify-items: center;
+		gap: 16px;
+		width: min(100% - 32px, 380px);
+	}
+
+	.startup-avatar {
+		width: 64px;
+		height: 136px;
+		border-radius: 12px;
+	}
+
+	.startup-title {
+		width: 120px;
+		height: 32px;
+		margin: 4px 0 28px;
+	}
+
+	.startup-actions {
+		display: grid;
+		gap: 16px;
+		width: 100%;
+	}
+
+	.startup-button {
+		width: 100%;
+		height: 50px;
+		border-radius: 16px;
+	}
+
 	.error-notice {
 		position: fixed;
 		top: max(16px, env(safe-area-inset-top));
@@ -138,6 +180,8 @@
 	}
 
 	.tabs a {
+		position: relative;
+		z-index: 1;
 		display: grid;
 		justify-items: center;
 		align-content: center;
@@ -148,10 +192,32 @@
 		font-size: 11px;
 		font-weight: 600;
 		text-decoration: none;
+		transition: color 200ms ease;
+	}
+
+	.tabs::before {
+		position: absolute;
+		top: 8px;
+		left: 16px;
+		width: calc((100% - 32px) / 2);
+		height: 52px;
+		border-radius: 16px;
+		background: #3a3b37;
+		opacity: 0;
+		transition: transform 250ms ease, opacity 150ms ease;
+		content: "";
+		pointer-events: none;
+	}
+
+	.tabs.has-active::before {
+		opacity: 1;
+	}
+
+	.tabs.profile-active::before {
+		transform: translateX(100%);
 	}
 
 	.tabs a[aria-current="page"] {
-		background: #3a3b37;
 		color: #f0efeb;
 	}
 
@@ -181,6 +247,10 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
+		.tabs::before,
+		.tabs a {
+			transition: none;
+		}
 		.error-notice {
 			animation: none;
 		}

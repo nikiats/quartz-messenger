@@ -47,6 +47,7 @@
   line-height: 1.2;
   text-decoration: none;
   cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
 }
 
 .button:hover:not(:disabled) {
@@ -72,6 +73,18 @@
   height: 20px;
 }
 
+.skeleton {
+  border-radius: 8px;
+  background: linear-gradient(100deg, #30312f 25%, #41423e 50%, #30312f 75%);
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.8s ease-in-out infinite;
+}
+
+@keyframes skeleton-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+
 .loading-dots > span {
   width: 8px;
   height: 8px;
@@ -94,6 +107,14 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+  }
+
+  .button {
+    transition: none;
+  }
+
   .loading-dots > span {
     animation: none;
   }

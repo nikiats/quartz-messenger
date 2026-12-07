@@ -179,14 +179,21 @@
 		<header class="chat-header">
 			<a href="#/" aria-label="Назад к чатам"><IconChevronLeft size={28} stroke={3} /></a>
 			<div class="avatar" aria-hidden="true"></div>
-			<strong>{chat?.title || "Чат"}</strong>
+			{#if loading && !chat}
+				<div class="skeleton placeholder-title" aria-hidden="true"></div>
+			{:else}
+				<strong>{chat?.title || "Чат"}</strong>
+			{/if}
 		</header>
 		<div class="messages" bind:this={messageList} onscroll={checkLoadMore}>
 			{#if auth.current.status === "anonymous"}
 				<a class="button" href="#/login">Войти</a>
 			{:else if loading && !chat}
-				<div class="empty" role="status" aria-label="Загружаем чат">
-					<span class="loading-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+				<div class="chat-placeholder" role="status" aria-label="Загружаем чат">
+					<div class="skeleton placeholder-message" aria-hidden="true"></div>
+					<div class="skeleton placeholder-message own" aria-hidden="true"></div>
+					<div class="skeleton placeholder-message short" aria-hidden="true"></div>
+					<div class="skeleton placeholder-message own" aria-hidden="true"></div>
 				</div>
 			{:else if failed}
 				<button class="button" onclick={() => void loadChat(params.id, requestId)}>Повторить</button>
@@ -208,7 +215,7 @@
 					<p class="empty">Пока нет сообщений</p>
 				{/if}
 				{#each messages as message (message.localId ?? message.id)}
-					<div class="message" class:own={auth.current.status === "authenticated" && message.senderId === auth.current.userId} class:failed={message.failed}>
+					<div class="message" class:own={auth.current.status === "authenticated" && message.senderId === auth.current.userId} class:failed={message.failed} class:sending={message.sending}>
 						<p>{message.content.text}</p>
 						{#if message.failed}<span class="send-error">Не отправлено</span>{/if}
 						<div class="message-meta">
@@ -228,6 +235,11 @@
 					<IconArrowUp size={22} stroke={2.5} />
 				</button>
 			</form>
+		{:else if loading && !chat}
+			<div class="composer" aria-hidden="true">
+				<div class="skeleton placeholder-input"></div>
+				<div class="skeleton placeholder-send"></div>
+			</div>
 		{/if}
 	</div>
 </main>
@@ -278,6 +290,11 @@
 		font-weight: 600;
 	}
 
+	.placeholder-title {
+		width: 130px;
+		height: 17px;
+	}
+
 	.messages {
 		display: flex;
 		flex: 1;
@@ -299,6 +316,46 @@
 		font-size: 12px;
 	}
 
+	.chat-placeholder {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+		width: 100%;
+		margin-top: auto;
+	}
+
+	.placeholder-message {
+		align-self: flex-start;
+		width: 65%;
+		height: 58px;
+		border-radius: 16px 16px 16px 4px;
+	}
+
+	.placeholder-message.own {
+		align-self: flex-end;
+		width: 55%;
+		border-radius: 16px 16px 4px 16px;
+	}
+
+	.placeholder-message.short {
+		width: 40%;
+		height: 40px;
+	}
+
+	.placeholder-input {
+		flex: 1;
+		min-width: 0;
+		height: 44px;
+		border-radius: 22px;
+	}
+
+	.placeholder-send {
+		flex: none;
+		width: 44px;
+		height: 44px;
+		border-radius: 50%;
+	}
+
 	.empty {
 		margin: auto;
 		color: #a1a19b;
@@ -318,6 +375,21 @@
 		align-self: flex-end;
 		border-radius: 16px 16px 4px 16px;
 		background: #55574f;
+	}
+
+	.message.sending {
+		animation: message-appear 180ms ease-out;
+	}
+
+	@keyframes message-appear {
+		from { opacity: 0; transform: translateY(5px); }
+		to { opacity: 1; transform: translateY(0); }
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.message.sending {
+			animation: none;
+		}
 	}
 
 	.message.failed {
@@ -349,6 +421,7 @@
 		height: 6px;
 		border-radius: 50%;
 		background: #a1a19b;
+		transition: background-color 200ms ease;
 	}
 
 	.message-status.sending {
@@ -397,6 +470,7 @@
 		background: #c5c3bb;
 		color: #1b1b19;
 		cursor: pointer;
+		transition: background-color 150ms ease, color 150ms ease;
 	}
 
 	.composer button:disabled {
@@ -412,5 +486,12 @@
 	.composer button:focus-visible {
 		outline: 2px solid #d1cfc7;
 		outline-offset: 2px;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.message-status,
+		.composer button {
+			transition: none;
+		}
 	}
 </style>

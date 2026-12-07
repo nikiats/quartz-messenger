@@ -34,8 +34,21 @@
 <section class="chats">
 	<h1>Чаты</h1>
 	{#if loading}
-		<div class="loading" role="status" aria-label="Загружаем чаты">
-			<span class="loading-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+		<div role="status" aria-label="Загружаем чаты">
+			<ul aria-hidden="true">
+				{#each [1, 2, 3, 4, 5, 6] as placeholder}
+					<li>
+						<div class="placeholder-row">
+							<div class="skeleton placeholder-avatar"></div>
+							<div class="placeholder-content">
+								<div class="skeleton placeholder-title"></div>
+								<div class="skeleton placeholder-preview"></div>
+							</div>
+							<div class="skeleton placeholder-time"></div>
+						</div>
+					</li>
+				{/each}
+			</ul>
 		</div>
 	{:else if error}
 		<button class="button" onclick={loadChats}>Повторить</button>
@@ -88,13 +101,6 @@
 		margin-top: 16px;
 	}
 
-	.loading {
-		display: grid;
-		place-items: center;
-		padding: 24px;
-		color: #a1a19b;
-	}
-
 	.chats ul {
 		list-style: none;
 		padding: 0;
@@ -113,6 +119,45 @@
 		padding: 10px 24px;
 		color: inherit;
 		text-decoration: none;
+	}
+
+	.placeholder-row {
+		display: flex;
+		align-items: center;
+		gap: 14px;
+		min-height: 80px;
+		padding: 10px 24px;
+	}
+
+	.placeholder-avatar {
+		flex: none;
+		width: 54px;
+		height: 54px;
+		border-radius: 50%;
+	}
+
+	.placeholder-content {
+		display: grid;
+		flex: 1;
+		gap: 9px;
+		min-width: 0;
+	}
+
+	.placeholder-title {
+		width: 45%;
+		height: 15px;
+	}
+
+	.placeholder-preview {
+		width: 80%;
+		height: 13px;
+	}
+
+	.placeholder-time {
+		align-self: flex-start;
+		width: 30px;
+		height: 11px;
+		margin-top: 17px;
 	}
 
 	.chats li a:focus-visible {
