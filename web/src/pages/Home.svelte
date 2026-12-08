@@ -357,11 +357,6 @@
 		background: #30312e;
 	}
 
-	.profile-field input:focus-visible {
-		outline: 2px solid #d1cfc7;
-		outline-offset: 2px;
-	}
-
 	.profile-actions {
 		display: flex;
 		gap: 8px;

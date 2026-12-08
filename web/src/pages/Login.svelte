@@ -42,6 +42,7 @@
 	<div class="phone auth-phone">
 		<a class="button back" href="#/">← Назад</a>
 		<form class="auth-form" onsubmit={submit}>
+			<img class="auth-logo" src="/logo.png" alt="" />
 			<h1>Вход</h1>
 			<div class="auth-field">
 			<label for="login">Логин</label>

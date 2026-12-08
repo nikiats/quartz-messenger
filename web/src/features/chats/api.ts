@@ -1,5 +1,39 @@
 import { client } from '../../lib/api/client';
 import { settings } from '../../settings';
+import { writable } from 'svelte/store';
+
+export const unreadCounts = writable<Record<string, number>>({});
+const firstUnreadMessages = new Map<string, string>();
+
+/** Увеличивает число непрочитанных сообщений чата. */
+export function addUnread(chatId: string, messageId: string) {
+	if (!firstUnreadMessages.has(chatId)) {
+		firstUnreadMessages.set(chatId, messageId);
+	}
+	unreadCounts.update((counts) => ({
+		...counts,
+		[chatId]: (counts[chatId] ?? 0) + 1,
+	}));
+}
+
+export function getFirstUnreadMessage(chatId: string) {
+	return firstUnreadMessages.get(chatId);
+}
+
+/** Сбрасывает число непрочитанных сообщений чата. */
+export function markChatRead(chatId: string) {
+	firstUnreadMessages.delete(chatId);
+	unreadCounts.update((counts) => {
+		const updated = { ...counts };
+		delete updated[chatId];
+		return updated;
+	});
+}
+
+export function clearUnread() {
+	firstUnreadMessages.clear();
+	unreadCounts.set({});
+}
 
 /** Загружает список чатов пользователя. */
 export async function getChats() {

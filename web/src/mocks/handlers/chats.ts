@@ -1,11 +1,33 @@
 import { http, HttpResponse } from 'msw';
 import type { components } from '../../lib/api/schema';
-import { MOCK_CHATS, MOCK_MESSAGES, MOCK_MESSAGE_CURRENT_USER_ID } from '../static';
+import { MOCK_CHATS, MOCK_MESSAGES, MOCK_MESSAGE_CURRENT_USER_ID, MOCK_MESSAGE_OTHER_USER_ID } from '../static';
 import { getSession } from './auth';
 
 const sentMessages = new Map<string, components['schemas']['Message']>();
 const sentMessageIds = new Set<string>();
 let nextMessageId = BigInt(Date.now()) * 1_000_000n;
+
+/** Добавляет входящее сообщение в историю мока. */
+export function addIncomingMessage(chatId: string, text: string) {
+	const message: components['schemas']['Message'] = {
+		id: String(++nextMessageId),
+		chatId,
+		senderId: MOCK_MESSAGE_OTHER_USER_ID,
+		content: { text },
+		sentAt: new Date().toISOString(),
+	};
+	MOCK_MESSAGES[chatId].push(message);
+	const index = MOCK_CHATS.findIndex((chat) => chat.id === chatId);
+	const [chat] = MOCK_CHATS.splice(index, 1);
+	chat.lastMessage = {
+		id: message.id,
+		senderId: message.senderId,
+		preview: message.content.text,
+		sentAt: message.sentAt,
+	};
+	MOCK_CHATS.unshift(chat);
+	return message;
+}
 
 /** Подставляет текущего пользователя в данные мока. */
 function chatForUser(chat: components['schemas']['Chat'], userId: string) {

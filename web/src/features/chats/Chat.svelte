@@ -1,12 +1,13 @@
 <script lang="ts">
-	import { tick, untrack } from "svelte";
+	import { onMount, tick, untrack } from "svelte";
 	import IconChevronLeft from "@tabler/icons-svelte/icons/chevron-left";
 	import IconArrowUp from "@tabler/icons-svelte/icons/arrow-up";
 	import type { components } from "../../lib/api/schema";
 	import { auth } from "../auth/auth.svelte";
-	import { notifyError } from "../../lib/api/client";
+	import { createId, notifyError } from "../../lib/api/client";
 	import { settings } from "../../settings";
-	import { getChat, getMessages, sendMessage } from "./api";
+	import { websocket, type IncomingMessage } from "../../lib/ws";
+	import { getChat, getFirstUnreadMessage, getMessages, markChatRead, sendMessage } from "./api";
 
 	type ChatMessage = components["schemas"]["Message"] & {
 		localId?: string;
@@ -25,6 +26,12 @@
 	let messageList: HTMLDivElement;
 	let messageInput = $state<HTMLTextAreaElement>();
 	let requestId = 0;
+	let pendingMessages: IncomingMessage[] = [];
+	let unreadMessageId = $state<string | null>(null);
+	let firstUnreadId: string | undefined;
+	let lastReadId: string | null = null;
+	let readStorageKey = "";
+	let restoringPosition = false;
 	const timeFormat = new Intl.DateTimeFormat("ru-RU", {
 		hour: "2-digit",
 		minute: "2-digit",
@@ -36,17 +43,56 @@
 		failed = false;
 		try {
 			const data = await getChat(id);
-			const page = data.lastMessage
+			let page = data.lastMessage
 				? await getMessages(id, (BigInt(data.lastMessage.id) + 1n).toString())
 				: { messages: [], hasMore: false };
 			if (currentRequest !== requestId) {
 				return;
 			}
+			let loadedMessages = page.messages;
+			let positionId = lastReadId ?? firstUnreadId;
+			if (positionId && loadedMessages.length && BigInt(positionId) > BigInt(loadedMessages[0].id)) {
+				positionId = firstUnreadId;
+			}
+			while (positionId && page.hasMore && !loadedMessages.some((message) => message.id === positionId)
+				&& BigInt(positionId) < BigInt(loadedMessages[loadedMessages.length - 1].id)) {
+				page = await getMessages(id, loadedMessages[loadedMessages.length - 1].id);
+				if (currentRequest !== requestId) {
+					return;
+				}
+				loadedMessages = [...loadedMessages, ...page.messages];
+			}
+			if (currentRequest !== requestId) {
+				return;
+			}
 			chat = data;
-			messages = page.messages.reverse();
+			messages = loadedMessages.reverse();
+			for (const incoming of pendingMessages) {
+				appendMessage(incoming);
+			}
+			pendingMessages = [];
+			const lastReadIndex = messages.findIndex((message) => message.id === lastReadId);
+			if (lastReadIndex !== -1) {
+				unreadMessageId = messages[lastReadIndex + 1]?.id ?? null;
+			} else {
+				lastReadId = null;
+				unreadMessageId = firstUnreadId ?? null;
+			}
 			hasMore = page.hasMore;
 			await tick();
-			messageList.scrollTop = messageList.scrollHeight;
+			if (currentRequest !== requestId) {
+				return;
+			}
+			const position = Array.from(messageList.querySelectorAll<HTMLElement>("[data-message-id]"))
+				.find((message) => message.dataset.messageId === (lastReadId ?? firstUnreadId));
+			if (position) {
+				messageList.scrollTop = position.offsetTop + position.offsetHeight - messageList.offsetTop - messageList.clientHeight;
+			} else {
+				lastReadId = null;
+				messageList.scrollTop = messageList.scrollHeight;
+			}
+			restoringPosition = false;
+			saveLastRead();
 		} catch {
 			if (currentRequest === requestId) {
 				failed = true;
@@ -59,6 +105,66 @@
 			}
 		}
 	}
+
+	/** Сохраняет последнее видимое сообщение. */
+	function saveLastRead() {
+		if (restoringPosition || !chat) {
+			return;
+		}
+		const bounds = messageList.getBoundingClientRect();
+		const visible = Array.from(messageList.querySelectorAll<HTMLElement>("[data-message-id]"))
+			.filter((message) => {
+				const position = message.getBoundingClientRect();
+				return position.top < bounds.bottom && position.bottom > bounds.top;
+			});
+		const id = visible.at(-1)?.dataset.messageId;
+		if (id && (!lastReadId || BigInt(id) > BigInt(lastReadId))) {
+			lastReadId = id;
+			localStorage.setItem(readStorageKey, id);
+		}
+	}
+
+	function handleScroll() {
+		saveLastRead();
+		checkLoadMore();
+	}
+
+	/** Добавляет входящее сообщение в открытый чат. */
+	function appendMessage(incoming: IncomingMessage) {
+		if (messages.some((message) => message.id === incoming.messageId)) {
+			return;
+		}
+		const atBottom = messageList.scrollHeight - messageList.scrollTop - messageList.clientHeight < 80;
+		messages = [...messages, {
+			id: incoming.messageId,
+			chatId: incoming.chatId,
+			senderId: incoming.senderId,
+			content: incoming.content,
+			sentAt: incoming.sentAt,
+		}];
+		const currentRequest = requestId;
+		void tick().then(() => {
+			if (currentRequest === requestId) {
+				if (atBottom && !restoringPosition) {
+					messageList.scrollTop = messageList.scrollHeight;
+				}
+				saveLastRead();
+			}
+		});
+	}
+
+	onMount(() => {
+		return websocket.onMessage((incoming) => {
+			if (incoming.chatId !== params.id) {
+				return;
+			}
+			if (!chat) {
+				pendingMessages.push(incoming);
+				return;
+			}
+			appendMessage(incoming);
+		});
+	});
 
 	/** Проверяет, сколько загруженных сообщений осталось выше экрана. */
 	function checkLoadMore() {
@@ -125,7 +231,7 @@
 
 		const id = chat.id;
 		const currentRequest = requestId;
-		const localId = crypto.randomUUID();
+		const localId = createId();
 		const message: ChatMessage = {
 			id: localId,
 			localId,
@@ -150,6 +256,10 @@
 			const sent = await sendMessage(id, localId, text);
 			if (currentRequest === requestId) {
 				messages = messages.map((item) => item.localId === localId ? { ...sent, localId } : item);
+				await tick();
+				if (currentRequest === requestId) {
+					saveLastRead();
+				}
 			}
 		} catch {
 			if (currentRequest === requestId) {
@@ -163,11 +273,19 @@
 		const currentRequest = ++requestId;
 		chat = null;
 		messages = [];
+		pendingMessages = [];
+		unreadMessageId = null;
 		messageText = "";
 		hasMore = false;
 		failed = false;
 		loadMoreFailed = false;
-		if (untrack(() => auth.current.status) === "authenticated") {
+		const user = untrack(() => auth.current);
+		if (user.status === "authenticated") {
+			firstUnreadId = getFirstUnreadMessage(id);
+			markChatRead(id);
+			readStorageKey = `quartz.lastRead.${user.userId}.${id}`;
+			lastReadId = localStorage.getItem(readStorageKey);
+			restoringPosition = true;
 			void loadChat(id, currentRequest);
 		}
 		return () => { requestId++; };
@@ -185,7 +303,7 @@
 				<strong>{chat?.title || "Чат"}</strong>
 			{/if}
 		</header>
-		<div class="messages" bind:this={messageList} onscroll={checkLoadMore}>
+		<div class="messages" bind:this={messageList} onscroll={handleScroll}>
 			{#if auth.current.status === "anonymous"}
 				<a class="button" href="#/login">Войти</a>
 			{:else if loading && !chat}
@@ -207,7 +325,7 @@
 						{:else if loadMoreFailed}
 							<button class="load-more" onclick={loadMore}>Повторить загрузку</button>
 						{:else if !hasMore}
-							<span>Начало переписки</span>
+							<span class="history-marker">Начало переписки</span>
 						{/if}
 					</div>
 				{/if}
@@ -215,7 +333,10 @@
 					<p class="empty">Пока нет сообщений</p>
 				{/if}
 				{#each messages as message (message.localId ?? message.id)}
-					<div class="message" class:own={auth.current.status === "authenticated" && message.senderId === auth.current.userId} class:failed={message.failed} class:sending={message.sending}>
+					{#if message.id === unreadMessageId}
+						<div class="history-status"><span class="history-marker">Непрочитанные сообщения</span></div>
+					{/if}
+					<div class="message" data-message-id={!message.sending && !message.failed ? message.id : undefined} class:own={auth.current.status === "authenticated" && message.senderId === auth.current.userId} class:failed={message.failed} class:sending={message.sending}>
 						<p>{message.content.text}</p>
 						{#if message.failed}<span class="send-error">Не отправлено</span>{/if}
 						<div class="message-meta">
@@ -305,6 +426,11 @@
 		padding: 16px 24px max(16px, env(safe-area-inset-bottom));
 		overflow-y: auto;
 		overflow-anchor: none;
+		scrollbar-width: none;
+	}
+
+	.messages::-webkit-scrollbar {
+		display: none;
 	}
 
 	.history-status {
@@ -314,6 +440,12 @@
 		min-height: 32px;
 		color: #a1a19b;
 		font-size: 12px;
+	}
+
+	.history-marker {
+		padding: 7px 12px;
+		border-radius: 16px;
+		background: #30312f;
 	}
 
 	.chat-placeholder {

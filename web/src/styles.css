@@ -60,10 +60,14 @@
   cursor: default;
 }
 
-.button:focus-visible,
-.auth-form input:focus-visible {
+.button:focus-visible {
   outline: 2px solid #d1cfc7;
   outline-offset: 3px;
+}
+
+input:focus,
+textarea:focus {
+  outline: none;
 }
 
 .loading-dots {
@@ -149,6 +153,14 @@ h1 {
 .auth-form {
   display: grid;
   width: min(100% - 48px, 380px);
+}
+
+.auth-logo {
+  justify-self: center;
+  width: 50px;
+  height: 68px;
+  margin-bottom: 16px;
+  object-fit: contain;
 }
 
 .auth-field {

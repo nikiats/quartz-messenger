@@ -1,6 +1,7 @@
 import { http, HttpResponse } from 'msw';
 import type { RegisterCredentials, SessionCredentials } from '../../features/auth/types';
 import type { components } from '../../lib/api/schema';
+import { createId } from '../../lib/api/client';
 import { MOCK_PROFILES, MOCK_USERS } from '../static';
 
 type MockUser = {
@@ -56,6 +57,11 @@ function readProfiles(): components['schemas']['User'][] {
 /** Находит активную сессию по access токену. */
 export function getSession(request: Request): MockSession | undefined {
 	const token = request.headers.get('Authorization')?.replace(/^Bearer /, '') ?? '';
+	return getSessionByToken(token);
+}
+
+/** Находит активную сессию по токену. */
+export function getSessionByToken(token: string): MockSession | undefined {
 	return readSessions().find((session) =>
 		session.accessTokens.includes(token) && !session.revoked && !tokenExpired(token)
 	);
@@ -76,7 +82,7 @@ function createToken(userId: string, sessionId: string, type: 'access' | 'refres
 		sid: sessionId,
 		typ: type,
 		exp: Math.floor(Date.now() / 1000) + lifetime,
-		jti: crypto.randomUUID(),
+		jti: createId(),
 	};
 	const encodedHeader = btoa(JSON.stringify(header));
 	const encodedPayload = btoa(JSON.stringify(payload));
@@ -174,7 +180,7 @@ export const authHandlers = [
 			return error(409, 'login_taken', 'login already taken');
 		}
 
-		users.push({ ...credentials, id: crypto.randomUUID(), suspended: false });
+		users.push({ ...credentials, id: createId(), suspended: false });
 		saveUsers(users);
 		return new HttpResponse(null, { status: 201 });
 	}),
@@ -194,7 +200,7 @@ export const authHandlers = [
 		}
 
 		const session: MockSession = {
-			id: crypto.randomUUID(),
+			id: createId(),
 			userId: user.id,
 			accessTokens: [],
 			refreshToken: '',

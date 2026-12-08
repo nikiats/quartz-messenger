@@ -9,6 +9,10 @@
 	import Chat from "../features/chats/Chat.svelte";
 	import { auth, restoreAuth } from "../features/auth/auth.svelte";
 	import { errorNotice, notifyError, pendingRequests } from "../lib/api/client";
+	import { websocket } from "../lib/ws";
+	import { addUnread, clearUnread } from "../features/chats/api";
+
+	let websocketUserId = $derived(auth.current.status === "authenticated" ? auth.current.userId : null);
 
 	const routes = {
 		"/": Home,
@@ -42,6 +46,22 @@
 			window.removeEventListener("error", handleUnexpectedError);
 			window.removeEventListener("unhandledrejection", handleUnexpectedError);
 		};
+	});
+
+	$effect(() => {
+		if (websocketUserId) {
+			const unsubscribe = websocket.onMessage((message) => {
+				if (router.location !== `/chats/${message.chatId}`) {
+					addUnread(message.chatId, message.messageId);
+				}
+			});
+			websocket.start();
+			return () => {
+				unsubscribe();
+				websocket.stop();
+				clearUnread();
+			};
+		}
 	});
 
 	$effect(() => {
