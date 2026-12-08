@@ -6,6 +6,7 @@
   color: #f0efeb;
   background: #0c0d0d;
   color-scheme: dark;
+  scrollbar-gutter: stable;
 }
 
 *,

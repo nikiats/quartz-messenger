@@ -32,7 +32,13 @@ const MAX_PASSWORD_LENGTH = 32;
 
 function readUsers(): MockUser[] {
 	const stored = localStorage.getItem(USERS_STORAGE_KEY);
-	return stored ? JSON.parse(stored) : [...MOCK_USERS];
+	const users: MockUser[] = stored ? JSON.parse(stored) : [];
+	for (const user of MOCK_USERS) {
+		if (!users.some((item) => item.id === user.id || item.login === user.login)) {
+			users.push(user);
+		}
+	}
+	return users;
 }
 
 function readSessions(): MockSession[] {
@@ -51,7 +57,17 @@ function saveSessions(sessions: MockSession[]) {
 /** Читает сохранённые профили или начальные данные. */
 function readProfiles(): components['schemas']['User'][] {
 	const stored = localStorage.getItem(PROFILES_STORAGE_KEY);
-	return stored ? JSON.parse(stored) : [...MOCK_PROFILES];
+	const profiles: components['schemas']['User'][] = stored ? JSON.parse(stored) : [];
+	for (const profile of MOCK_PROFILES) {
+		if (!profiles.some((item) => item.userId === profile.userId)) {
+			profiles.push(profile);
+		}
+	}
+	return profiles;
+}
+
+export function getMockProfile(userId: string) {
+	return readProfiles().find((profile) => profile.userId === userId);
 }
 
 /** Находит активную сессию по access токену. */
@@ -125,6 +141,21 @@ async function readCredentials(request: Request): Promise<RegisterCredentials | 
 }
 
 export const authHandlers = [
+	http.get('/api/users', ({ request }) => {
+		const session = getSession(request);
+		if (!session) {
+			return error(401, 'authorization_failed', 'authorization failed');
+		}
+		const query = new URL(request.url).searchParams.get('q')?.trim().toLowerCase() ?? '';
+		const users = readUsers();
+		const profiles = readProfiles().filter((profile) => {
+			const user = users.find((item) => item.id === profile.userId);
+			return query && user && !user.suspended && user.id !== session.userId
+				&& profile.username?.toLowerCase().includes(query);
+		});
+		return HttpResponse.json(profiles);
+	}),
+
 	http.get('/api/users/:id', ({ request, params }) => {
 		if (!getSession(request)) {
 			return error(401, 'authorization_failed', 'authorization failed');

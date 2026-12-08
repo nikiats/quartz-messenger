@@ -1,6 +1,7 @@
 import { client } from '../../lib/api/client';
 import { settings } from '../../settings';
 import { writable } from 'svelte/store';
+import type { components } from '../../lib/api/schema';
 
 export const unreadCounts = writable<Record<string, number>>({});
 const firstUnreadMessages = new Map<string, string>();
@@ -40,6 +41,26 @@ export async function getChats() {
 	const { data, response } = await client.GET('/chats');
 	if (!response.ok || !data) {
 		throw new Error('Не удалось загрузить чаты');
+	}
+	return data;
+}
+
+/** Ищет пользователей по имени пользователя. */
+export async function searchUsers(query: string) {
+	const { data, response } = await client.GET('/users', {
+		params: { query: { q: query } },
+	});
+	if (!response.ok || !data) {
+		throw new Error('Не удалось найти пользователей');
+	}
+	return data;
+}
+
+/** Создаёт чат или возвращает существующий личный чат. */
+export async function createChat(chat: components['schemas']['ChatCreate']) {
+	const { data, response } = await client.POST('/chats', { body: chat });
+	if (!response.ok || !data) {
+		throw new Error('Не удалось создать чат');
 	}
 	return data;
 }

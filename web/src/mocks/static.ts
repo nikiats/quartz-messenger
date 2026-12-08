@@ -13,6 +13,24 @@ export const MOCK_USERS = [
 		password: 'password123',
 		suspended: true,
 	},
+	{
+		id: '00000000-0000-4000-8000-000000000003',
+		login: 'anna',
+		password: 'password123',
+		suspended: false,
+	},
+	{
+		id: '00000000-0000-4000-8000-000000000004',
+		login: 'ivan',
+		password: 'password123',
+		suspended: false,
+	},
+	{
+		id: '00000000-0000-4000-8000-000000000005',
+		login: 'maria',
+		password: 'password123',
+		suspended: false,
+	},
 ];
 
 export const MOCK_PROFILES: components['schemas']['User'][] = [
@@ -26,6 +44,9 @@ export const MOCK_PROFILES: components['schemas']['User'][] = [
 		username: 'suspended',
 		visibleName: 'Заблокированный пользователь',
 	},
+	{ userId: MOCK_USERS[2].id, username: 'anna', visibleName: 'Анна' },
+	{ userId: MOCK_USERS[3].id, username: 'ivan', visibleName: 'Иван' },
+	{ userId: MOCK_USERS[4].id, username: 'maria', visibleName: 'Мария' },
 ];
 
 const MESSAGE_WORDS = [
