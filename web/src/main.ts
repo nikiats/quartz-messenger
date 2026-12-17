@@ -6,7 +6,7 @@ import './styles.css';
 
 async function start() {
     if (import.meta.env.DEV && import.meta.env.VITE_USE_MOCKS) {
-		const { worker } = await import('./mocks/worker');
+        const { worker } = await import('./mocks/worker');
         await worker.start({ onUnhandledFrame: 'bypass' });
     }
 

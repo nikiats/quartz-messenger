@@ -83,7 +83,7 @@ export function getSessionByToken(token: string): MockSession | undefined {
 	);
 }
 
-function error(status: number, code: string, message: string) {
+function errorResponse(status: number, code: string, message: string) {
 	return HttpResponse.json({ code, message }, { status });
 }
 
@@ -144,7 +144,7 @@ export const authHandlers = [
 	http.get('/api/users', ({ request }) => {
 		const session = getSession(request);
 		if (!session) {
-			return error(401, 'authorization_failed', 'authorization failed');
+			return errorResponse(401, 'authorization_failed', 'authorization failed');
 		}
 		const query = new URL(request.url).searchParams.get('q')?.trim().toLowerCase() ?? '';
 		const users = readUsers();
@@ -158,11 +158,11 @@ export const authHandlers = [
 
 	http.get('/api/users/:id', ({ request, params }) => {
 		if (!getSession(request)) {
-			return error(401, 'authorization_failed', 'authorization failed');
+			return errorResponse(401, 'authorization_failed', 'authorization failed');
 		}
 		const user = readUsers().find((item) => item.id === params.id);
 		if (!user) {
-			return error(404, 'user_not_found', 'user not found');
+			return errorResponse(404, 'user_not_found', 'user not found');
 		}
 		const profile = readProfiles().find((item) => item.userId === user.id);
 		return HttpResponse.json(profile ?? { userId: user.id });
@@ -171,14 +171,14 @@ export const authHandlers = [
 	http.patch('/api/profile', async ({ request }) => {
 		const session = getSession(request);
 		if (!session) {
-			return error(401, 'authorization_failed', 'authorization failed');
+			return errorResponse(401, 'authorization_failed', 'authorization failed');
 		}
 		const changes = await request.json() as components['schemas']['ProfileEdit'];
 		const profiles = readProfiles();
 		if (changes.username && profiles.some((profile) =>
 			profile.userId !== session.userId && profile.username === changes.username
 		)) {
-			return error(409, 'username_taken', 'username already taken');
+			return errorResponse(409, 'username_taken', 'username already taken');
 		}
 		let profile = profiles.find((item) => item.userId === session.userId);
 		if (!profile) {
@@ -193,22 +193,22 @@ export const authHandlers = [
 	http.post('/api/users', async ({ request }) => {
 		const credentials = await readCredentials(request);
 		if (!credentials) {
-			return error(400, 'invalid_request', 'invalid request');
+			return errorResponse(400, 'invalid_request', 'invalid request');
 		}
 
 		const loginLength = Array.from(credentials.login).length;
 		if (loginLength < MIN_LOGIN_LENGTH || loginLength > MAX_LOGIN_LENGTH) {
-			return error(400, 'invalid_request', 'login length must be [3; 12]');
+			return errorResponse(400, 'invalid_request', 'login length must be [3; 12]');
 		}
 
 		const passwordLength = Array.from(credentials.password).length;
 		if (passwordLength < MIN_PASSWORD_LENGTH || passwordLength > MAX_PASSWORD_LENGTH) {
-			return error(400, 'invalid_request', 'password length must be [8; 32]');
+			return errorResponse(400, 'invalid_request', 'password length must be [8; 32]');
 		}
 
 		const users = readUsers();
 		if (users.some((user) => user.login === credentials.login)) {
-			return error(409, 'login_taken', 'login already taken');
+			return errorResponse(409, 'login_taken', 'login already taken');
 		}
 
 		users.push({ ...credentials, id: createId(), suspended: false });
@@ -219,15 +219,15 @@ export const authHandlers = [
 	http.post('/api/sessions', async ({ request }) => {
 		const credentials = await readCredentials(request);
 		if (!credentials) {
-			return error(400, 'invalid_request', 'invalid request');
+			return errorResponse(400, 'invalid_request', 'invalid request');
 		}
 
 		const user = readUsers().find((item) => item.login === credentials.login);
 		if (!user || user.password !== credentials.password) {
-			return error(401, 'authorization_failed', 'invalid login or password');
+			return errorResponse(401, 'authorization_failed', 'invalid login or password');
 		}
 		if (user.suspended) {
-			return error(401, 'suspended_user', 'account is suspended');
+			return errorResponse(401, 'suspended_user', 'account is suspended');
 		}
 
 		const session: MockSession = {
@@ -250,25 +250,25 @@ export const authHandlers = [
 	http.post('/api/tokens', async ({ request }) => {
 		const body: unknown = await request.json().catch(() => null);
 		if (typeof body !== 'object' || body === null || !('refreshToken' in body)) {
-			return error(400, 'invalid_request', 'invalid request');
+			return errorResponse(400, 'invalid_request', 'invalid request');
 		}
 		if (typeof body.refreshToken !== 'string') {
-			return error(400, 'invalid_request', 'invalid request');
+			return errorResponse(400, 'invalid_request', 'invalid request');
 		}
 
 		const sessions = readSessions();
 		const session = sessions.find((item) => item.refreshToken === body.refreshToken);
 		if (!session) {
-			return error(401, 'authorization_failed', 'refresh token is invalid');
+			return errorResponse(401, 'authorization_failed', 'refresh token is invalid');
 		}
 		if (session.refreshExpiresAt <= Date.now() || tokenExpired(body.refreshToken)) {
-			return error(401, 'session_expired', 'session expired');
+			return errorResponse(401, 'session_expired', 'session expired');
 		}
 		if (session.revoked) {
-			return error(401, 'authorization_failed', 'refresh token is invalid');
+			return errorResponse(401, 'authorization_failed', 'refresh token is invalid');
 		}
 		if (readUsers().find((user) => user.id === session.userId)?.suspended) {
-			return error(401, 'authorization_failed', 'refresh token is invalid');
+			return errorResponse(401, 'authorization_failed', 'refresh token is invalid');
 		}
 
 		const tokens = issueTokens(session);
@@ -283,22 +283,20 @@ export const authHandlers = [
 		const currentSession = sessions.find((item) => item.accessTokens.includes(token));
 
 		if (!currentSession) {
-
-			return error(401, 'authorization_failed', 'authorization failed');
-
+			return errorResponse(401, 'authorization_failed', 'authorization failed');
 		}
 		if (tokenExpired(token)) {
-			return error(401, 'session_expired', 'authorization failed');
+			return errorResponse(401, 'session_expired', 'authorization failed');
 		}
 		if (currentSession.revoked) {
-			return error(401, 'session_revoked', 'authorization failed');
+			return errorResponse(401, 'session_revoked', 'authorization failed');
 		}
 
 		const target = sessions.find((item) =>
 			item.id === params.id && item.userId === currentSession.userId && !item.revoked
 		);
 		if (!target) {
-			return error(404, 'session_not_found', 'session not found');
+			return errorResponse(404, 'session_not_found', 'session not found');
 		}
 
 		target.revoked = true;

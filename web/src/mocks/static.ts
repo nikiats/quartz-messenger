@@ -56,7 +56,7 @@ const MESSAGE_WORDS = [
 ];
 
 export const MOCK_MESSAGE_CURRENT_USER_ID = MOCK_USERS[0].id;
-export const MOCK_MESSAGE_OTHER_USER_ID = '00000000-0000-4000-8000-000000000003';
+export const MOCK_MESSAGE_OTHER_USER_ID = MOCK_USERS[2].id;
 export const MOCK_WS_TEXTS = [
 	'Привет! Как дела?',
 	'Что нового?',

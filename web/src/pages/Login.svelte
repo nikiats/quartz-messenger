@@ -20,16 +20,12 @@
 			await push("/");
 		} catch (cause) {
 			let error: string;
-			if (
-				cause instanceof AuthApiError &&
-				cause.code === "suspended_user"
-			) {
+			if (cause instanceof AuthApiError && cause.code === "suspended_user") {
 				error = "Аккаунт заблокирован.";
 			} else if (cause instanceof AuthApiError && cause.status === 401) {
 				error = "Неверный логин или пароль.";
 			} else {
-				error =
-					"Не удалось войти. Проверьте соединение и попробуйте снова.";
+				error = "Не удалось войти. Проверьте соединение и попробуйте снова.";
 			}
 			notifyError(error);
 		} finally {
@@ -45,28 +41,28 @@
 			<img class="auth-logo" src="/logo.png" alt="" />
 			<h1>Вход</h1>
 			<div class="auth-field">
-			<label for="login">Логин</label>
-			<input
-				id="login"
-				type="text"
-				name="login"
-				aria-label="Логин"
-				autocomplete="username"
-				bind:value={login}
-				required
-			/>
+				<label for="login">Логин</label>
+				<input
+					id="login"
+					type="text"
+					name="login"
+					aria-label="Логин"
+					autocomplete="username"
+					bind:value={login}
+					required
+				/>
 			</div>
 			<div class="auth-field">
-			<label for="password">Пароль</label>
-			<input
-				id="password"
-				type="password"
-				name="password"
-				aria-label="Пароль"
-				autocomplete="current-password"
-				bind:value={password}
-				required
-			/>
+				<label for="password">Пароль</label>
+				<input
+					id="password"
+					type="password"
+					name="password"
+					aria-label="Пароль"
+					autocomplete="current-password"
+					bind:value={password}
+					required
+				/>
 			</div>
 			<button class="button" type="submit" disabled={pending}>
 				Войти

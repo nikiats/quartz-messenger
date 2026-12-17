@@ -30,8 +30,8 @@ async function restoreSession(rejectedToken?: string) {
 			auth.current = { status: 'anonymous' };
 			return;
 		}
-		let user = session.token === rejectedToken ? null : readAccessToken(session.token);
-		if (!user) {
+		let claims = session.token === rejectedToken ? null : readAccessToken(session.token);
+		if (!claims) {
 			const previousSession = session;
 			try {
 				const tokens = await refreshTokens(session.refreshToken);
@@ -39,8 +39,8 @@ async function restoreSession(rejectedToken?: string) {
 					return restoreSession();
 				}
 				session = { ...session, ...tokens };
-				user = readAccessToken(session.token);
-				if (!user) {
+				claims = readAccessToken(session.token);
+				if (!claims) {
 					throw new Error('Сервер вернул недействительный токен');
 				}
 				writeSession(session);
@@ -58,8 +58,8 @@ async function restoreSession(rejectedToken?: string) {
 				return;
 			}
 		}
-		auth.current = { status: 'authenticated', userId: user.userId };
-		expirationTimer = setTimeout(() => void restoreAuth(), Math.min(Math.max(0, user.expiresAt - Date.now()), 2_147_483_647));
+		auth.current = { status: 'authenticated', userId: claims.userId };
+		expirationTimer = setTimeout(() => void restoreAuth(), Math.min(Math.max(0, claims.expiresAt - Date.now()), 2_147_483_647));
 	} catch {
 		auth.current = { status: 'error', message: 'Не удалось прочитать данные сессии' };
 	}

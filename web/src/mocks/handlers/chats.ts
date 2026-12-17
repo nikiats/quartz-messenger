@@ -75,6 +75,41 @@ function chatForUser(chat: components['schemas']['Chat'], userId: string) {
 	};
 }
 
+export function sendMockMessage(userId: string, chatId: string, body: components['schemas']['SendMessage']) {
+	const createdChats = readCreatedChats();
+	const created = createdChats.find((item) => item.chat.id === chatId && item.memberIds.includes(userId));
+	const chat = created?.chat ?? getMockChat(chatId);
+	if (!chat) return;
+
+	const requestKey = `${userId}:${chat.id}:${body.clientMessageId}`;
+	const existing = sentMessages.get(requestKey);
+	if (existing) return existing;
+
+	const message: components['schemas']['Message'] = {
+		id: String(++nextMessageId),
+		chatId: chat.id,
+		senderId: userId,
+		content: body.content,
+		sentAt: new Date().toISOString(),
+	};
+	if (created) {
+		created.messages.push(message);
+	} else {
+		if (!MOCK_MESSAGES[chat.id]) MOCK_MESSAGES[chat.id] = [];
+		MOCK_MESSAGES[chat.id].push(message);
+	}
+	sentMessages.set(requestKey, message);
+	sentMessageIds.add(message.id);
+	chat.lastMessage = {
+		id: message.id,
+		senderId: message.senderId,
+		preview: message.content.text,
+		sentAt: message.sentAt,
+	};
+	if (created) saveCreatedChats(createdChats);
+	return message;
+}
+
 export const chatHandlers = [
 	http.get('/api/chats', ({ request }) => {
 		const session = getSession(request);
@@ -100,7 +135,7 @@ export const chatHandlers = [
 		}
 		const body = await request.json() as components['schemas']['ChatCreate'];
 		const members = body.memberIds;
-		if (!members?.length || members.length > 100 || members.includes(session.userId)
+		if (!Array.isArray(members) || members.length > 100 || members.includes(session.userId)
 			|| new Set(members).size !== members.length
 			|| (body.type === 'private' && (members.length !== 1 || body.title))
 			|| (body.type === 'group' && (!body.title?.trim() || !body.clientRequestId))) {
@@ -157,15 +192,25 @@ export const chatHandlers = [
 		}
 		const query = new URL(request.url).searchParams;
 		const before = query.get('before');
+		const after = query.get('after');
+		const search = query.get('q');
 		const limit = Number(query.get('limit') ?? 10);
-		if (!before || !/^\d{1,19}$/.test(before) || query.has('after') || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+		const hasBefore = Boolean(before);
+		const hasAfter = Boolean(after);
+		if (hasBefore === hasAfter
+			|| !/^\d{1,19}$/.test(before ?? after ?? '')
+			|| (search !== null && (!before || !search || Array.from(search).length > 100))
+			|| !Number.isInteger(limit) || limit < 1 || limit > 100) {
 			return HttpResponse.json({ code: 'invalid_request', message: 'invalid pagination' }, { status: 400 });
 		}
 		const chatMessages = created?.messages ?? MOCK_MESSAGES[chat.id] ?? [];
 		const messages: components['schemas']['Message'][] = [];
-		for (let index = chatMessages.length - 1; index >= 0; index--) {
-			const message = chatMessages[index];
-			if (BigInt(message.id) >= BigInt(before)) {
+		const orderedMessages = after ? chatMessages : [...chatMessages].reverse();
+		const searchText = search?.toLowerCase();
+		for (const message of orderedMessages) {
+			if ((before && BigInt(message.id) >= BigInt(before))
+				|| (after && BigInt(message.id) <= BigInt(after))
+				|| (searchText && !message.content.text.toLowerCase().includes(searchText))) {
 				continue;
 			}
 			if (!created && !sentMessageIds.has(message.id) && message.senderId === MOCK_MESSAGE_CURRENT_USER_ID) {
@@ -185,48 +230,12 @@ export const chatHandlers = [
 		if (!session) {
 			return HttpResponse.json({ code: 'authorization_failed', message: 'authorization failed' }, { status: 401 });
 		}
-		const createdChats = readCreatedChats();
-		const created = createdChats.find((item) => item.chat.id === params.id && item.memberIds.includes(session.userId));
-		const chat = created?.chat ?? getMockChat(String(params.id));
-		if (!chat) {
-			return HttpResponse.json({ code: 'chat_not_found', message: 'chat not found' }, { status: 404 });
-		}
 		const body = await request.json() as components['schemas']['SendMessage'];
 		if (!body.clientMessageId || !body.content?.text || body.content.text.length > 1000) {
 			return HttpResponse.json({ code: 'invalid_request', message: 'invalid message' }, { status: 400 });
 		}
-		const requestKey = `${session.userId}:${chat.id}:${body.clientMessageId}`;
-		const existing = sentMessages.get(requestKey);
-		if (existing) {
-			return HttpResponse.json(existing, { status: 201 });
-		}
-
-		const message: components['schemas']['Message'] = {
-			id: String(++nextMessageId),
-			chatId: chat.id,
-			senderId: session.userId,
-			content: body.content,
-			sentAt: new Date().toISOString(),
-		};
-		if (created) {
-			created.messages.push(message);
-		} else {
-			if (!MOCK_MESSAGES[chat.id]) {
-				MOCK_MESSAGES[chat.id] = [];
-			}
-			MOCK_MESSAGES[chat.id].push(message);
-		}
-		sentMessages.set(requestKey, message);
-		sentMessageIds.add(message.id);
-		chat.lastMessage = {
-			id: message.id,
-			senderId: message.senderId,
-			preview: message.content.text,
-			sentAt: message.sentAt,
-		};
-		if (created) {
-			saveCreatedChats(createdChats);
-		}
+		const message = sendMockMessage(session.userId, String(params.id), body);
+		if (!message) return HttpResponse.json({ code: 'chat_not_found', message: 'chat not found' }, { status: 404 });
 		return HttpResponse.json(message, { status: 201 });
 	}),
 

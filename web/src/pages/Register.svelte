@@ -21,8 +21,7 @@
 			if (cause instanceof AuthApiError && cause.code === "login_taken") {
 				error = "Этот логин уже занят.";
 			} else if (cause instanceof AuthApiError && cause.status === 400) {
-				error =
-					"Логин должен содержать от 3 до 12 символов, пароль — от 8 до 32.";
+				error = "Логин должен содержать от 3 до 12 символов, пароль — от 8 до 32.";
 			} else {
 				error = "Не удалось зарегистрироваться. Попробуйте снова.";
 			}
@@ -40,28 +39,28 @@
 			<img class="auth-logo" src="/logo.png" alt="" />
 			<h1>Регистрация</h1>
 			<div class="auth-field">
-			<label for="login">Логин</label>
-			<input
-				id="login"
-				type="text"
-				name="login"
-				aria-label="Логин"
-				autocomplete="username"
-				bind:value={login}
-				required
-			/>
+				<label for="login">Логин</label>
+				<input
+					id="login"
+					type="text"
+					name="login"
+					aria-label="Логин"
+					autocomplete="username"
+					bind:value={login}
+					required
+				/>
 			</div>
 			<div class="auth-field">
-			<label for="password">Пароль</label>
-			<input
-				id="password"
-				type="password"
-				name="password"
-				aria-label="Пароль"
-				autocomplete="new-password"
-				bind:value={password}
-				required
-			/>
+				<label for="password">Пароль</label>
+				<input
+					id="password"
+					type="password"
+					name="password"
+					aria-label="Пароль"
+					autocomplete="new-password"
+					bind:value={password}
+					required
+				/>
 			</div>
 			<button class="button" type="submit" disabled={pending}>
 				Зарегистрироваться

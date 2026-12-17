@@ -5,13 +5,15 @@
 	import IconUser from "@tabler/icons-svelte/icons/user";
 	import IconUsers from "@tabler/icons-svelte/icons/users";
 	import IconPlus from "@tabler/icons-svelte/icons/plus";
+	import IconSearch from "@tabler/icons-svelte/icons/search";
+	import IconX from "@tabler/icons-svelte/icons/x";
 	import { push } from "svelte-spa-router";
 	import type { components } from "../../lib/api/schema";
 	import { auth } from "../auth/auth.svelte";
 	import { createId, notifyError } from "../../lib/api/client";
 	import { settings } from "../../settings";
-	import { websocket, type IncomingMessage } from "../../lib/ws";
-	import { addMember, deleteChat, getChat, getFirstUnreadMessage, getMembers, getMessages, getUser, markChatRead, removeMember, searchUsers, sendMessage } from "./api";
+	import { connectionState, websocket, type IncomingMessage } from "../../lib/ws";
+	import { addMember, deleteChat, getChat, getFirstUnreadMessage, getInitialChat, getMembers, getMessages, getMessagesAfter, getUser, markChatRead, removeMember, searchUsers, takePreparedChat } from "./api";
 
 	type ChatMessage = components["schemas"]["Message"] & {
 		localId?: string;
@@ -25,13 +27,41 @@
 	let messages = $state<ChatMessage[]>([]);
 	let messageText = $state("");
 	let hasMore = $state(false);
+	let hasNewer = $state(false);
 	let loading = $state(false);
 	let failed = $state(false);
 	let loadMoreFailed = $state(false);
+	let loadNewerFailed = $state(false);
 	let messageList: HTMLDivElement;
 	let messageInput = $state<HTMLTextAreaElement>();
 	let requestId = 0;
 	let pendingMessages: IncomingMessage[] = [];
+	let deferredIncoming: IncomingMessage[] = [];
+	let deferredLocal: ChatMessage[] = [];
+	let switchingHistory = false;
+	let senderNames = $state<Record<string, string>>({});
+	let loadingSenderIds = new Set<string>();
+	let failedSenderIds = new Set<string>();
+	let latestMessageId = "0";
+	let syncAfterId: string | undefined;
+	let syncGeneration = 0;
+	let syncing = false;
+	let syncError = $state(false);
+	let initialHistoryLoaded = false;
+	let disconnectedDuringLoad = false;
+	let connected = false;
+	let searchDialog: HTMLDialogElement;
+	let searchOpen = $state(false);
+	let messageQuery = $state("");
+	let searchResults = $state<components["schemas"]["Message"][]>([]);
+	let searchLoading = $state(false);
+	let searchMoreLoading = $state(false);
+	let searchHasMore = $state(false);
+	let messageSearchError = $state("");
+	let searchJumping = $state(false);
+	let searchVersion = 0;
+	let searchAttempt = $state(0);
+	let focusedMessageId = $state<string | null>(null);
 	let unreadMessageId = $state<string | null>(null);
 	let firstUnreadId: string | undefined;
 	let lastReadId: string | null = null;
@@ -59,6 +89,181 @@
 		hour: "2-digit",
 		minute: "2-digit",
 	});
+	const searchTimeFormat = new Intl.DateTimeFormat("ru-RU", {
+		day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
+	});
+
+	function openMessageSearch() {
+		messageQuery = "";
+		searchOpen = true;
+		searchDialog.showModal();
+		searchDialog.querySelector("input")?.focus();
+	}
+
+	$effect(() => {
+		if (chat?.type !== "group") return;
+		const ids = new Set(messages.filter((message) => message.senderId !== userId).map((message) => message.senderId));
+		untrack(() => {
+			for (const id of ids) void loadSender(id);
+		});
+	});
+
+	async function loadSender(id: string) {
+		if (id in senderNames || loadingSenderIds.has(id)) return;
+		const current = requestId;
+		loadingSenderIds.add(id);
+		try {
+			const user = await getUser(id);
+			if (current === requestId) senderNames[id] = user.visibleName || user.username || "Пользователь";
+		} catch {
+			if (current === requestId) {
+				failedSenderIds.add(id);
+				senderNames[id] = "Пользователь";
+			}
+		} finally {
+			if (current === requestId) loadingSenderIds.delete(id);
+		}
+	}
+
+	function updateLatestMessageId(id: string) {
+		if (BigInt(id) > BigInt(latestMessageId)) latestMessageId = id;
+	}
+
+	async function syncMissedMessages() {
+		if (!chat || !initialHistoryLoaded || !connected || syncing || syncAfterId === undefined) return;
+		const currentRequest = requestId;
+		const currentGeneration = syncGeneration;
+		const chatId = chat.id;
+		let cursor = syncAfterId;
+		syncing = true;
+		syncError = false;
+		try {
+			const refreshedChat = await getChat(chatId);
+			if (currentRequest !== requestId || currentGeneration !== syncGeneration || !connected) return;
+			chat = refreshedChat;
+			while (true) {
+				const page = await getMessagesAfter(chatId, cursor);
+				if (currentRequest !== requestId || currentGeneration !== syncGeneration || !connected) return;
+				for (const message of page.messages) {
+					deferredIncoming.push({
+						chatId: message.chatId,
+						messageId: message.id,
+						senderId: message.senderId,
+						content: message.content,
+						sentAt: message.sentAt,
+					});
+					updateLatestMessageId(message.id);
+				}
+				if (!page.hasMore || !page.messages.length) break;
+				cursor = page.messages[page.messages.length - 1].id;
+			}
+			syncAfterId = undefined;
+		} catch {
+			if (currentRequest === requestId && currentGeneration === syncGeneration) syncError = true;
+		} finally {
+			if (currentRequest === requestId) {
+				const atBottom = !hasNewer && !switchingHistory && !restoringPosition && messageList.scrollHeight - messageList.scrollTop - messageList.clientHeight < 80;
+				syncing = false;
+				flushDeferredMessages();
+				if (atBottom) void tick().then(() => {
+					if (currentRequest === requestId) {
+						messageList.scrollTop = messageList.scrollHeight;
+						saveLastRead();
+					}
+				});
+				if (currentGeneration !== syncGeneration && connected) void syncMissedMessages();
+			}
+		}
+	}
+
+	$effect(() => {
+		const id = params.id;
+		const query = messageQuery.trim();
+		searchAttempt;
+		const version = ++searchVersion;
+		messageSearchError = "";
+		searchResults = [];
+		searchHasMore = false;
+		searchMoreLoading = false;
+		if (!searchOpen || !query) {
+			searchLoading = false;
+			return;
+		}
+		searchLoading = true;
+		const timer = setTimeout(async () => {
+			try {
+				const page = await getMessages(id, "9223372036854775807", query);
+				if (version !== searchVersion) return;
+				searchResults = page.messages;
+				searchHasMore = page.hasMore && page.messages.length > 0;
+			} catch {
+				if (version === searchVersion) messageSearchError = "Не удалось найти сообщения. Попробуйте снова.";
+			} finally {
+				if (version === searchVersion) searchLoading = false;
+			}
+		}, 300);
+		return () => { clearTimeout(timer); searchVersion++; };
+	});
+
+	async function loadMoreResults() {
+		if (!searchHasMore || searchMoreLoading || !searchResults.length) return;
+		const version = searchVersion;
+		searchMoreLoading = true;
+		messageSearchError = "";
+		try {
+			const page = await getMessages(params.id, searchResults[searchResults.length - 1].id, messageQuery.trim());
+			if (version !== searchVersion) return;
+			searchResults = [...searchResults, ...page.messages];
+			searchHasMore = page.hasMore && page.messages.length > 0;
+		} catch {
+			if (version === searchVersion) messageSearchError = "Не удалось загрузить результаты. Попробуйте снова.";
+		} finally {
+			if (version === searchVersion) searchMoreLoading = false;
+		}
+	}
+
+	async function showSearchResult(message: components["schemas"]["Message"]) {
+		if (!chat || loading || searchJumping || messages.some((item) => item.sending)) return;
+		const current = requestId;
+		searchJumping = true;
+		loading = true;
+		switchingHistory = true;
+		messageSearchError = "";
+		try {
+			const [older, newer] = await Promise.all([
+				getMessages(chat.id, (BigInt(message.id) + 1n).toString()),
+				getMessagesAfter(chat.id, message.id),
+			]);
+			if (current !== requestId) return;
+			if (!older.messages.some((item) => item.id === message.id)) throw new Error("message not found");
+			restoringPosition = true;
+			deferredLocal.push(...messages.filter((item) => item.failed));
+			messages = [...older.messages.reverse(), ...newer.messages];
+			hasMore = older.hasMore;
+			hasNewer = newer.hasMore;
+			loadMoreFailed = false;
+			loadNewerFailed = false;
+			focusedMessageId = message.id;
+			searchDialog.close();
+			await tick();
+			if (current !== requestId) return;
+			const target = Array.from(messageList.querySelectorAll<HTMLElement>("[data-message-id]"))
+				.find((item) => item.dataset.messageId === message.id);
+			if (target) messageList.scrollTop = target.offsetTop - messageList.offsetTop - (messageList.clientHeight - target.offsetHeight) / 2;
+			setTimeout(() => { if (focusedMessageId === message.id) focusedMessageId = null; }, 2500);
+		} catch {
+			if (current === requestId) messageSearchError = "Не удалось открыть сообщение. Попробуйте снова.";
+		} finally {
+			if (current === requestId) {
+				switchingHistory = false;
+				loading = false;
+				flushDeferredMessages();
+				restoringPosition = false;
+				checkHistoryPagination();
+			}
+			searchJumping = false;
+		}
+	}
 
 	async function loadProfile() {
 		if (!chat) return;
@@ -84,16 +289,27 @@
 		}
 	}
 
-	function openProfile() {
-		if (!chat) return;
-		view = "profile";
+	async function openProfile() {
+		if (!chat || profileLoading) return;
+		const current = requestId;
 		members = [];
-		void loadProfile();
+		if (!settings.disableSkeletons) view = "profile";
+		await loadProfile();
+		if (settings.disableSkeletons && current === requestId && !profileFailed) view = "profile";
 	}
 
 	function closeProfile() {
 		profileRequest++;
 		view = "chat";
+	}
+
+	function returnFromProfile() {
+		if (view === "profile") {
+			closeProfile();
+		} else {
+			view = "profile";
+			userQuery = "";
+		}
 	}
 
 	function askConfirmation(action: "delete" | "leave" | "remove") {
@@ -174,33 +390,17 @@
 		loading = true;
 		failed = false;
 		try {
-			const data = await getChat(id);
-			let page = data.lastMessage
-				? await getMessages(id, (BigInt(data.lastMessage.id) + 1n).toString())
-				: { messages: [], hasMore: false };
-			if (currentRequest !== requestId) {
-				return;
-			}
-			let loadedMessages = page.messages;
-			let positionId = lastReadId ?? firstUnreadId;
-			if (positionId && loadedMessages.length && BigInt(positionId) > BigInt(loadedMessages[0].id)) {
-				positionId = firstUnreadId;
-			}
-			while (positionId && page.hasMore && !loadedMessages.some((message) => message.id === positionId)
-				&& BigInt(positionId) < BigInt(loadedMessages[loadedMessages.length - 1].id)) {
-				page = await getMessages(id, loadedMessages[loadedMessages.length - 1].id);
-				if (currentRequest !== requestId) {
-					return;
-				}
-				loadedMessages = [...loadedMessages, ...page.messages];
-			}
+			const currentUser = untrack(() => auth.current);
+			const prepared = currentUser.status === "authenticated" ? takePreparedChat(id, currentUser.userId) : undefined;
+			const { data, page, messages: loadedMessages } = await (prepared?.promise ?? getInitialChat(id, lastReadId, firstUnreadId, () => currentRequest === requestId));
 			if (currentRequest !== requestId) {
 				return;
 			}
 			chat = data;
+			latestMessageId = data.lastMessage?.id ?? "0";
 			messages = loadedMessages.reverse();
-			for (const incoming of pendingMessages) {
-				appendMessage(incoming);
+			for (const incoming of [...(prepared?.incoming ?? []), ...pendingMessages]) {
+				handleIncomingMessage(incoming);
 			}
 			pendingMessages = [];
 			const lastReadIndex = messages.findIndex((message) => message.id === lastReadId);
@@ -225,6 +425,9 @@
 			}
 			restoringPosition = false;
 			saveLastRead();
+			initialHistoryLoaded = true;
+			if (disconnectedDuringLoad) syncAfterId = data.lastMessage?.id ?? "0";
+			if (connected) void syncMissedMessages();
 		} catch {
 			if (currentRequest === requestId) {
 				failed = true;
@@ -233,7 +436,7 @@
 		} finally {
 			if (currentRequest === requestId) {
 				loading = false;
-				checkLoadMore();
+				checkHistoryPagination();
 			}
 		}
 	}
@@ -258,11 +461,16 @@
 
 	function handleScroll() {
 		saveLastRead();
-		checkLoadMore();
+		checkHistoryPagination();
 	}
 
 	/** Добавляет входящее сообщение в открытый чат. */
-	function appendMessage(incoming: IncomingMessage) {
+	function handleIncomingMessage(incoming: IncomingMessage) {
+		updateLatestMessageId(incoming.messageId);
+		if (hasNewer || switchingHistory || syncing) {
+			deferredIncoming.push(incoming);
+			return;
+		}
 		if (messages.some((message) => message.id === incoming.messageId)) {
 			return;
 		}
@@ -285,8 +493,36 @@
 		});
 	}
 
+	function flushDeferredMessages() {
+		if (hasNewer || switchingHistory || syncing) return;
+		const knownMessageIds = new Set(messages.map((message) => message.id));
+		const newMessages: ChatMessage[] = [];
+		for (const message of deferredIncoming) {
+			if (knownMessageIds.has(message.messageId)) continue;
+			knownMessageIds.add(message.messageId);
+			newMessages.push({
+				id: message.messageId,
+				chatId: message.chatId,
+				senderId: message.senderId,
+				content: message.content,
+				sentAt: message.sentAt,
+			});
+		}
+		deferredIncoming = [];
+		if (newMessages.length) {
+			const localMessages = messages.filter((message) => message.sending || message.failed);
+			messages = [...messages.filter((message) => !message.sending && !message.failed), ...newMessages]
+				.sort((a, b) => BigInt(a.id) < BigInt(b.id) ? -1 : BigInt(a.id) > BigInt(b.id) ? 1 : 0)
+				.concat(localMessages);
+		}
+		if (deferredLocal.length) {
+			messages = [...messages, ...deferredLocal];
+			deferredLocal = [];
+		}
+	}
+
 	onMount(() => {
-		return websocket.onMessage((incoming) => {
+		const unsubscribe = websocket.onMessage((incoming) => {
 			if (incoming.chatId !== params.id) {
 				return;
 			}
@@ -294,25 +530,46 @@
 				pendingMessages.push(incoming);
 				return;
 			}
-			appendMessage(incoming);
+			handleIncomingMessage(incoming);
 		});
+		const unsubscribeConnection = connectionState.subscribe((state) => {
+			if (state === "connected") {
+				connected = true;
+				for (const id of failedSenderIds) {
+					delete senderNames[id];
+					void loadSender(id);
+				}
+				failedSenderIds.clear();
+				if (initialHistoryLoaded && syncAfterId !== undefined) void syncMissedMessages();
+			} else {
+				if (connected) {
+					syncGeneration++;
+					if (initialHistoryLoaded && syncAfterId === undefined) syncAfterId = latestMessageId;
+				}
+				connected = false;
+				if (!initialHistoryLoaded) disconnectedDuringLoad = true;
+			}
+		});
+		return () => { unsubscribe(); unsubscribeConnection(); };
 	});
 
-	/** Проверяет, сколько загруженных сообщений осталось выше экрана. */
-	function checkLoadMore() {
-		if (loading || !hasMore || loadMoreFailed || !messageList) {
+	function checkHistoryPagination() {
+		if (loading || !messageList) {
 			return;
 		}
-		const top = messageList.getBoundingClientRect().top;
-		const hidden = Array.from(messageList.querySelectorAll('.message'))
-			.filter((message) => message.getBoundingClientRect().bottom <= top).length;
-		if (hidden <= settings.messagesPreloadThreshold) {
-			void loadMore();
+		const bounds = messageList.getBoundingClientRect();
+		const elements = Array.from(messageList.querySelectorAll('.message'));
+		const above = elements.filter((message) => message.getBoundingClientRect().bottom <= bounds.top).length;
+		const below = elements.filter((message) => message.getBoundingClientRect().top >= bounds.bottom).length;
+		if (hasMore && !loadMoreFailed && above <= settings.messagesPreloadThreshold) {
+			void loadOlderMessages();
+		} else if (hasNewer && !loadNewerFailed && below <= settings.messagesPreloadThreshold) {
+			void loadNewerMessages();
 		}
 	}
 
 	/** Загружает более старые сообщения. */
-	async function loadMore() {
+	async function loadOlderMessages() {
 		if (loading || !hasMore || !chat || !messages.length) {
 			return;
 		}
@@ -338,7 +595,64 @@
 		} finally {
 			if (currentRequest === requestId) {
 				loading = false;
-				checkLoadMore();
+				checkHistoryPagination();
+			}
+		}
+	}
+
+	async function loadNewerMessages() {
+		if (loading || !hasNewer || !chat || !messages.length) return;
+		loading = true;
+		loadNewerFailed = false;
+		const current = requestId;
+		try {
+			const page = await getMessagesAfter(chat.id, messages[messages.length - 1].id);
+			if (current !== requestId) return;
+			for (const message of page.messages) updateLatestMessageId(message.id);
+			messages = [...messages, ...page.messages];
+			hasNewer = page.hasMore && page.messages.length > 0;
+			flushDeferredMessages();
+			await tick();
+		} catch {
+			if (current === requestId) {
+				loadNewerFailed = true;
+				notifyError("Не удалось загрузить сообщения. Попробуйте снова.");
+			}
+		} finally {
+			if (current === requestId) {
+				loading = false;
+				checkHistoryPagination();
+			}
+		}
+	}
+
+	async function loadLatestMessages() {
+		if (!chat || loading) return false;
+		const current = requestId;
+		loading = true;
+		switchingHistory = true;
+		try {
+			const latestChat = await getChat(chat.id);
+			const page = latestChat.lastMessage
+				? await getMessages(chat.id, (BigInt(latestChat.lastMessage.id) + 1n).toString())
+				: { messages: [], hasMore: false };
+			if (current !== requestId) return false;
+			deferredLocal.push(...messages.filter((message) => message.failed || message.sending));
+			messages = page.messages.reverse();
+			if (latestChat.lastMessage) updateLatestMessageId(latestChat.lastMessage.id);
+			hasMore = page.hasMore;
+			hasNewer = false;
+			loadMoreFailed = false;
+			loadNewerFailed = false;
+			return true;
+		} catch {
+			if (current === requestId) notifyError("Не удалось загрузить последние сообщения. Попробуйте снова.");
+			return false;
+		} finally {
+			if (current === requestId) {
+				switchingHistory = false;
+				loading = false;
+				flushDeferredMessages();
 			}
 		}
 	}
@@ -360,6 +674,34 @@
 		}
 	}
 
+	async function deliverMessage(message: ChatMessage) {
+		if (!message.localId) return;
+		const localId = message.localId;
+		const currentMessage = messages.find((item) => item.localId === localId) ?? deferredLocal.find((item) => item.localId === localId);
+		if (!currentMessage || currentMessage.sending) return;
+		const current = requestId;
+		const update = (item: ChatMessage) => item.localId === localId ? { ...item, sending: true, failed: false } : item;
+		messages = messages.map(update);
+		deferredLocal = deferredLocal.map(update);
+		try {
+			const result = await websocket.sendMessage(message.chatId, localId, message.content.text);
+			if (current !== requestId) return;
+			const sent = { id: result.messageId, chatId: message.chatId, senderId: message.senderId, content: message.content, sentAt: result.sentAt };
+			updateLatestMessageId(sent.id);
+			messages = messages.filter((item) => item.id !== sent.id || item.localId === localId)
+				.map((item) => item.localId === localId ? { ...sent, localId } : item);
+			deferredLocal = deferredLocal.map((item) => item.localId === localId ? { ...sent, localId } : item);
+			await tick();
+			if (current === requestId) saveLastRead();
+		} catch {
+			if (current === requestId) {
+				const fail = (item: ChatMessage) => item.localId === localId ? { ...item, sending: false, failed: true } : item;
+				messages = messages.map(fail);
+				deferredLocal = deferredLocal.map(fail);
+			}
+		}
+	}
+
 	/** Показывает сообщение и отправляет его на сервер. */
 	async function submitMessage(event: SubmitEvent) {
 		event.preventDefault();
@@ -367,6 +709,8 @@
 		if (!text || !chat || auth.current.status !== "authenticated") {
 			return;
 		}
+		if (hasNewer && !(await loadLatestMessages())) return;
+		if (!chat || auth.current.status !== "authenticated") return;
 
 		const id = chat.id;
 		const currentRequest = requestId;
@@ -374,7 +718,6 @@
 		const message: ChatMessage = {
 			id: localId,
 			localId,
-			sending: true,
 			chatId: id,
 			senderId: auth.current.userId,
 			content: { text },
@@ -391,20 +734,7 @@
 			}
 		});
 
-		try {
-			const sent = await sendMessage(id, localId, text);
-			if (currentRequest === requestId) {
-				messages = messages.map((item) => item.localId === localId ? { ...sent, localId } : item);
-				await tick();
-				if (currentRequest === requestId) {
-					saveLastRead();
-				}
-			}
-		} catch {
-			if (currentRequest === requestId) {
-				messages = messages.map((item) => item.localId === localId ? { ...item, sending: false, failed: true } : item);
-			}
-		}
+		void deliverMessage(message);
 	}
 
 	$effect(() => {
@@ -417,11 +747,27 @@
 		chat = null;
 		messages = [];
 		pendingMessages = [];
+		senderNames = {};
+		loadingSenderIds = new Set();
+		failedSenderIds = new Set();
+		latestMessageId = "0";
+		syncAfterId = undefined;
+		syncGeneration++;
+		syncing = false;
+		syncError = false;
+		initialHistoryLoaded = false;
+		disconnectedDuringLoad = !connected;
+		deferredIncoming = [];
+		deferredLocal = [];
+		switchingHistory = false;
 		unreadMessageId = null;
 		messageText = "";
 		hasMore = false;
+		hasNewer = false;
 		failed = false;
 		loadMoreFailed = false;
+		loadNewerFailed = false;
+		focusedMessageId = null;
 		const user = untrack(() => auth.current);
 		if (user.status === "authenticated") {
 			firstUnreadId = getFirstUnreadMessage(id);
@@ -440,25 +786,33 @@
 		<header class="chat-header">
 			<a href="#/" aria-label="Назад к чатам"><IconChevronLeft size={28} stroke={3} /></a>
 			{#if loading && !chat}
-				<div class="avatar" aria-hidden="true"></div>
-				<div class="skeleton placeholder-title" aria-hidden="true"></div>
+				{#if !settings.disableSkeletons}
+					<div class="avatar" aria-hidden="true"></div>
+					<div class="skeleton placeholder-title" aria-hidden="true"></div>
+				{/if}
 			{:else if chat}
 				<button class="chat-heading" type="button" onclick={openProfile} aria-label={chat.type === "group" ? "Открыть профиль группы" : "Открыть профиль пользователя"}>
 					<span class="avatar" aria-hidden="true"></span>
 					<strong>{chat.title || "Чат"}</strong>
 				</button>
+				<button class="search-button" type="button" aria-label="Поиск сообщений" onclick={openMessageSearch}><IconSearch size={23} stroke={1.8} /></button>
 			{/if}
 		</header>
+		{#if syncError && $connectionState === "connected"}
+			<button class="sync-retry" type="button" onclick={syncMissedMessages}>Не удалось обновить сообщения. Повторить</button>
+		{/if}
 		<div class="messages" bind:this={messageList} onscroll={handleScroll}>
 			{#if auth.current.status === "anonymous"}
 				<a class="button" href="#/login">Войти</a>
 			{:else if loading && !chat}
-				<div class="chat-placeholder" role="status" aria-label="Загружаем чат">
-					<div class="skeleton placeholder-message" aria-hidden="true"></div>
-					<div class="skeleton placeholder-message own" aria-hidden="true"></div>
-					<div class="skeleton placeholder-message short" aria-hidden="true"></div>
-					<div class="skeleton placeholder-message own" aria-hidden="true"></div>
-				</div>
+				{#if !settings.disableSkeletons}
+					<div class="chat-placeholder" role="status" aria-label="Загружаем чат">
+						<div class="skeleton placeholder-message" aria-hidden="true"></div>
+						<div class="skeleton placeholder-message own" aria-hidden="true"></div>
+						<div class="skeleton placeholder-message short" aria-hidden="true"></div>
+						<div class="skeleton placeholder-message own" aria-hidden="true"></div>
+					</div>
+				{/if}
 			{:else if failed}
 				<button class="button" onclick={() => void loadChat(params.id, requestId)}>Повторить</button>
 			{:else if chat}
@@ -469,7 +823,7 @@
 								<span class="loading-dots" aria-hidden="true"><span></span><span></span><span></span></span>
 							</span>
 						{:else if loadMoreFailed}
-							<button class="load-more" onclick={loadMore}>Повторить загрузку</button>
+							<button class="load-more" onclick={loadOlderMessages}>Повторить загрузку</button>
 						{:else if !hasMore}
 							<span class="history-marker">Начало переписки</span>
 						{/if}
@@ -482,9 +836,14 @@
 					{#if message.id === unreadMessageId}
 						<div class="history-status"><span class="history-marker">Непрочитанные сообщения</span></div>
 					{/if}
-					<div class="message" data-message-id={!message.sending && !message.failed ? message.id : undefined} class:own={auth.current.status === "authenticated" && message.senderId === auth.current.userId} class:failed={message.failed} class:sending={message.sending}>
+					<div class="message" data-message-id={!message.sending && !message.failed ? message.id : undefined} class:own={auth.current.status === "authenticated" && message.senderId === auth.current.userId} class:failed={message.failed} class:sending={message.sending} class:focused={message.id === focusedMessageId}>
+						{#if chat.type === "group" && message.senderId !== userId}
+							<strong class="sender-name">{senderNames[message.senderId] || "Пользователь"}</strong>
+						{/if}
 						<p>{message.content.text}</p>
-						{#if message.failed}<span class="send-error">Не отправлено</span>{/if}
+						{#if message.failed}
+							<button class="send-error" type="button" onclick={() => deliverMessage(message)}>Не отправлено · Повторить</button>
+						{/if}
 						<div class="message-meta">
 							<time datetime={message.sentAt}>{timeFormat.format(new Date(message.sentAt))}</time>
 							{#if auth.current.status === "authenticated" && message.senderId === auth.current.userId && !message.failed}
@@ -493,16 +852,21 @@
 						</div>
 					</div>
 				{/each}
+				{#if hasNewer}
+					<div class="history-status" aria-live="polite">
+						{#if loading}<span role="status">Загружаем сообщения...</span>{:else if loadNewerFailed}<button class="load-more" onclick={loadNewerMessages}>Повторить загрузку</button>{/if}
+					</div>
+				{/if}
 			{/if}
 		</div>
 		{#if chat && auth.current.status === "authenticated"}
 			<form class="composer" onsubmit={submitMessage}>
-				<textarea aria-label="Сообщение" placeholder="Сообщение" maxlength="1000" rows="1" bind:this={messageInput} bind:value={messageText} oninput={resizeMessageInput} onkeydown={handleMessageKeydown}></textarea>
-				<button type="submit" aria-label="Отправить сообщение" disabled={!messageText.trim()}>
+				<textarea aria-label="Сообщение" placeholder="Сообщение" maxlength="1000" rows="1" disabled={hasNewer && loading} bind:this={messageInput} bind:value={messageText} oninput={resizeMessageInput} onkeydown={handleMessageKeydown}></textarea>
+				<button type="submit" aria-label="Отправить сообщение" disabled={!messageText.trim() || (hasNewer && loading)}>
 					<IconArrowUp size={22} stroke={2.5} />
 				</button>
 			</form>
-		{:else if loading && !chat}
+		{:else if loading && !chat && !settings.disableSkeletons}
 			<div class="composer" aria-hidden="true">
 				<div class="skeleton placeholder-input"></div>
 				<div class="skeleton placeholder-send"></div>
@@ -511,7 +875,7 @@
 		{#if view !== "chat" && chat}
 			<section class="profile-view" aria-label={view === "add" ? "Добавление участника" : view === "member" ? "Профиль участника" : chat.type === "group" ? "Профиль группы" : "Профиль пользователя"}>
 				<header class="chat-header profile-header">
-					<button class="back-button" type="button" aria-label="Назад" disabled={busy} onclick={() => { if (view === "profile") closeProfile(); else { view = "profile"; userQuery = ""; } }}><IconChevronLeft size={28} stroke={3} /></button>
+					<button class="back-button" type="button" aria-label="Назад" disabled={busy} onclick={returnFromProfile}><IconChevronLeft size={28} stroke={3} /></button>
 					<strong>{view === "add" ? "Добавить участника" : view === "member" ? "Участник" : chat.type === "group" ? "Группа" : "Профиль"}</strong>
 				</header>
 				<div class="profile-content">
@@ -558,9 +922,10 @@
 							<div class="members-heading"><span>Участники · {members.length}</span></div>
 							<div class="member-list">
 								{#each orderedMembers as member (member.userId)}
+									{@const memberName = member.user.visibleName || member.user.username || "Пользователь"}
 									<button class="member-row" type="button" onclick={() => { selectedMember = member; view = "member"; }}>
 										<span class="member-avatar" aria-hidden="true"></span>
-										<span class="member-info"><strong>{member.userId === userId ? `${member.user.visibleName || member.user.username || "Пользователь"} (вы)` : member.user.visibleName || member.user.username || "Пользователь"}</strong>{#if member.user.username}<small>@{member.user.username}</small>{/if}</span>
+										<span class="member-info"><strong>{memberName}{member.userId === userId ? " (вы)" : ""}</strong>{#if member.user.username}<small>@{member.user.username}</small>{/if}</span>
 										<span class="role-badge">{member.role === "admin" ? "Админ" : "Участник"}</span>
 									</button>
 								{/each}
@@ -579,6 +944,38 @@
 		{/if}
 	</div>
 </main>
+
+<dialog class="search-dialog" bind:this={searchDialog} onclose={() => { searchOpen = false; }} oncancel={(event) => { if (searchJumping) event.preventDefault(); }} aria-labelledby="search-title">
+	<div class="message-search">
+		<header class="search-header">
+			<h2 id="search-title">Поиск сообщений</h2>
+			<button type="button" aria-label="Закрыть" disabled={searchJumping} onclick={() => searchDialog.close()}><IconX size={20} /></button>
+		</header>
+		<input class="user-search" type="search" aria-label="Поиск сообщений" placeholder="Поиск по тексту" maxlength="100" disabled={searchJumping} bind:value={messageQuery} />
+		{#if searchLoading}
+			<p class="profile-status" role="status">Ищем сообщения...</p>
+		{:else if searchJumping}
+			<p class="profile-status" role="status">Открываем сообщение...</p>
+		{:else if messageQuery.trim() && !searchResults.length && !messageSearchError}
+			<p class="profile-status">Сообщения не найдены</p>
+		{/if}
+		{#if messageSearchError}
+			<p class="search-error" role="alert">{messageSearchError}</p>
+			{#if !searchResults.length}<button class="button secondary" type="button" onclick={() => { searchAttempt++; }}>Повторить</button>{/if}
+		{/if}
+		{#if searchResults.length}
+			<div class="search-results">
+				{#each searchResults as message (message.id)}
+					<button type="button" disabled={searchJumping || loading || messages.some((item) => item.sending)} onclick={() => showSearchResult(message)}>
+						<time datetime={message.sentAt}>{searchTimeFormat.format(new Date(message.sentAt))}</time>
+						<span>{message.content.text}</span>
+					</button>
+				{/each}
+				{#if searchHasMore}<button class="more-results" type="button" disabled={searchMoreLoading || searchJumping} onclick={loadMoreResults}>{searchMoreLoading ? "Загружаем..." : "Показать ещё"}</button>{/if}
+			</div>
+		{/if}
+	</div>
+</dialog>
 
 <dialog bind:this={confirmDialog} oncancel={(event) => { if (busy) event.preventDefault(); }} aria-labelledby="confirm-title">
 	<div class="confirmation">
@@ -612,6 +1009,7 @@
 
 	.chat-header a {
 		display: grid;
+		flex: none;
 		place-items: center;
 		width: 44px;
 		height: 44px;
@@ -642,6 +1040,27 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+
+	.chat-heading { flex: 1; }
+
+	.search-button, .search-header button {
+		display: grid;
+		flex: none;
+		place-items: center;
+		width: 44px;
+		height: 44px;
+		padding: 0;
+		border: 0;
+		border-radius: 50%;
+		background: transparent;
+		color: #f0efeb;
+		cursor: pointer;
+	}
+
+	.search-button:focus-visible, .search-header button:focus-visible, .search-results button:focus-visible {
+		outline: 2px solid #d1cfc7;
+		outline-offset: 2px;
 	}
 
 	.back-button {
@@ -692,7 +1111,6 @@
 		width: 84px;
 		height: 84px;
 		margin-bottom: 8px;
-		border: 1px solid #4d4e49;
 		border-radius: 50%;
 		background: #30312e;
 		color: #d4d2c9;
@@ -721,9 +1139,21 @@
 	.member-row > small { color: #a1a19b; font-size: 12px; }
 	.member-avatar { flex: none; width: 42px; height: 42px; border-radius: 50%; background: #41423e; }
 	.member-info { display: grid; flex: 1; gap: 4px; min-width: 0; }
-	.member-info strong { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+	.member-info strong {
+		overflow: hidden;
+		font-weight: 600;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
 	.member-info small { color: #a1a19b; font-size: 12px; }
-	.role-badge { flex: none; padding: 6px 9px; border-radius: 12px; background: #393a37; color: #d1cfc7; font-size: 11px; }
+	.role-badge {
+		flex: none;
+		padding: 6px 9px;
+		border-radius: 12px;
+		background: #393a37;
+		color: #d1cfc7;
+		font-size: 11px;
+	}
 
 	.add-member {
 		display: flex;
@@ -764,6 +1194,43 @@
 	}
 
 	dialog::backdrop { background: #000a; }
+	.message-search {
+		display: flex;
+		flex-direction: column;
+		gap: 16px;
+		max-height: min(75vh, 640px);
+		padding: 24px;
+	}
+	.search-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+	.search-header h2 { font-size: 20px; font-weight: 600; }
+	.search-header button { width: 36px; height: 36px; }
+	.search-error { color: #ff9a9f; font-size: 13px; line-height: 1.4; }
+	.search-results { display: grid; min-height: 0; overflow-y: auto; }
+	.search-results button {
+		display: grid;
+		gap: 6px;
+		padding: 12px 4px;
+		border: 0;
+		border-bottom: 1px solid #393a37;
+		background: transparent;
+		color: #f0efeb;
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+	.search-results button:disabled { opacity: 0.6; cursor: default; }
+	.search-results time { color: #a1a19b; font-size: 12px; }
+	.search-results span {
+		display: -webkit-box;
+		overflow: hidden;
+		overflow-wrap: anywhere;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 3;
+		line-clamp: 3;
+		line-height: 1.4;
+		white-space: pre-wrap;
+	}
+	.search-results .more-results { color: #d1cfc7; text-align: center; }
 	.confirmation { display: grid; gap: 16px; padding: 24px; }
 	.confirmation h2 { font-size: 20px; font-weight: 600; }
 	.confirmation p { color: #a1a19b; font-size: 14px; line-height: 1.4; }
@@ -775,7 +1242,6 @@
 		flex: none;
 		width: 44px;
 		height: 44px;
-		border: 1px solid #4d4e49;
 		border-radius: 50%;
 		background: #30312e;
 	}
@@ -883,6 +1349,8 @@
 		background: #55574f;
 	}
 
+	.message.focused { outline: 2px solid #c5c3bb; outline-offset: 2px; }
+
 	.message p {
 		white-space: pre-wrap;
 	}
@@ -906,12 +1374,39 @@
 		background: #802f35;
 	}
 
+	.sender-name {
+		display: block;
+		margin-bottom: 4px;
+		color: #c5c3bb;
+		font-size: 12px;
+		font-weight: 600;
+		overflow-wrap: anywhere;
+	}
+
+	.sync-retry {
+		padding: 10px 24px;
+		border: 0;
+		background: #393a37;
+		color: #ffb1b5;
+		font: inherit;
+		font-size: 12px;
+		cursor: pointer;
+	}
+
 	.send-error {
 		display: block;
+		padding: 0;
 		margin-top: 4px;
+		border: 0;
+		background: transparent;
 		color: #ffd5d5;
+		font: inherit;
 		font-size: 11px;
+		text-align: left;
+		cursor: pointer;
 	}
+
+	.send-error:focus-visible, .sync-retry:focus-visible { outline: 2px solid #d1cfc7; outline-offset: 2px; }
 
 	.message-meta {
 		display: flex;

@@ -3,23 +3,39 @@
 	import IconMessageCircle from "@tabler/icons-svelte/icons/message-circle";
 	import IconUser from "@tabler/icons-svelte/icons/user";
 	import Router, { router } from "svelte-spa-router";
+	import { wrap } from "svelte-spa-router/wrap";
 	import Home from "../pages/Home.svelte";
 	import Login from "../pages/Login.svelte";
 	import Register from "../pages/Register.svelte";
 	import Chat from "../features/chats/Chat.svelte";
 	import { auth, restoreAuth } from "../features/auth/auth.svelte";
 	import { errorNotice, notifyError, pendingRequests } from "../lib/api/client";
-	import { websocket } from "../lib/ws";
-	import { addUnread, clearUnread } from "../features/chats/api";
+	import { connectionState, websocket } from "../lib/ws";
+	import { addUnread, clearUnread, discardPrepared, prepareChat, prepareChats, prepareProfile } from "../features/chats/api";
+	import { settings } from "../settings";
 
 	let websocketUserId = $derived(auth.current.status === "authenticated" ? auth.current.userId : null);
+	let displayLocation = $state(router.location);
+
+	async function prepareRoute(location: string, chatId?: string) {
+		if (!settings.disableSkeletons || auth.current.status !== "authenticated") return true;
+		const userId = auth.current.userId;
+		const entry = chatId
+			? prepareChat(chatId, userId, () => router.location === location)
+			: location === "/me" ? prepareProfile(userId) : prepareChats(userId);
+		await entry.promise.catch(() => undefined);
+		if (router.location !== location || auth.current.status !== "authenticated" || auth.current.userId !== userId) {
+			discardPrepared(entry);
+		}
+		return true;
+	}
 
 	const routes = {
-		"/": Home,
-		"/me": Home,
+		"/": wrap({ component: Home, props: { page: "chats" }, conditions: () => prepareRoute("/") }),
+		"/me": wrap({ component: Home, props: { page: "profile" }, conditions: () => prepareRoute("/me") }),
 		"/login": Login,
 		"/register": Register,
-		"/chats/:id": Chat,
+		"/chats/:id": wrap({ component: Chat, conditions: ({ location, params }) => prepareRoute(location, params?.id) }),
 	};
 
 	onMount(() => {
@@ -51,7 +67,7 @@
 	$effect(() => {
 		if (websocketUserId) {
 			const unsubscribe = websocket.onMessage((message) => {
-				if (router.location !== `/chats/${message.chatId}`) {
+				if (displayLocation !== `/chats/${message.chatId}`) {
 					addUnread(message.chatId, message.messageId);
 				}
 			});
@@ -81,40 +97,42 @@
 {#if auth.current.status === "loading"}
 	<main class="screen">
 		<div class="phone">
-			<div class="startup-placeholder" role="status" aria-label="Проверяем сессию">
-				<div class="skeleton startup-avatar" aria-hidden="true"></div>
-				<div class="skeleton startup-title" aria-hidden="true"></div>
-				<div class="startup-actions" aria-hidden="true">
-					<div class="skeleton startup-button"></div>
-					<div class="skeleton startup-button"></div>
+			{#if !settings.disableSkeletons}
+				<div class="startup-placeholder" role="status" aria-label="Проверяем сессию">
+					<div class="skeleton startup-avatar" aria-hidden="true"></div>
+					<div class="skeleton startup-title" aria-hidden="true"></div>
+					<div class="startup-actions" aria-hidden="true">
+						<div class="skeleton startup-button"></div>
+						<div class="skeleton startup-button"></div>
+					</div>
 				</div>
-			</div>
+			{/if}
 		</div>
 	</main>
 {:else}
 	{#if auth.current.status === "error"}
 		<button class="button" onclick={() => void restoreAuth()}>Повторить</button>
 	{/if}
-	<Router {routes} />
+	<Router {routes} onRouteLoaded={(detail) => { displayLocation = detail.location; }} />
 	{#if !Object.hasOwn(routes, router.location) && !/^\/chats\/[^/]+$/.test(router.location)}
 		<h1>Ошибка 404: страница не найдена</h1>
 	{/if}
 {/if}
 
-{#if auth.current.status === "authenticated" && !router.location.startsWith("/chats/")}
-	<nav class="tabs" class:profile-active={router.location === "/me"} class:has-active={router.location === "/" || router.location === "/me"} aria-label="Основная навигация">
-		<a href="#/" aria-label="Чаты" aria-current={router.location === "/" ? "page" : undefined}>
+{#if auth.current.status === "authenticated" && !displayLocation.startsWith("/chats/")}
+	<nav class="tabs" class:profile-active={displayLocation === "/me"} class:has-active={displayLocation === "/" || displayLocation === "/me"} aria-label="Основная навигация">
+		<a href="#/" aria-label="Чаты" aria-current={displayLocation === "/" ? "page" : undefined}>
 			<IconMessageCircle size={24} stroke={1.8} />
 			<span>Чаты</span>
 		</a>
-		<a href="#/me" aria-label="Профиль" aria-current={router.location === "/me" ? "page" : undefined}>
+		<a href="#/me" aria-label="Профиль" aria-current={displayLocation === "/me" ? "page" : undefined}>
 			<IconUser size={24} stroke={1.8} />
 			<span>Профиль</span>
 		</a>
 	</nav>
 {/if}
 
-{#if $pendingRequests > 0 && router.location !== "/me" && !router.location.startsWith("/chats/") && !(router.location === "/" && auth.current.status === "authenticated")}
+{#if $pendingRequests > 0 && displayLocation !== "/me" && !displayLocation.startsWith("/chats/") && !(displayLocation === "/" && auth.current.status === "authenticated")}
 	<div class="loading" class:with-tabs={auth.current.status === "authenticated"} role="status" aria-label="Загрузка">
 		<span class="loading-dots" aria-hidden="true"><span></span><span></span><span></span></span>
 	</div>
@@ -126,7 +144,26 @@
 	{/key}
 {/if}
 
+{#if auth.current.status === "authenticated" && $connectionState !== "connected"}
+	<div class="connection-notice" role="status">{$connectionState === "connecting" ? "Подключаемся..." : "Нет соединения. Переподключаемся..."}</div>
+{/if}
+
 <style>
+	.connection-notice {
+		position: fixed;
+		top: max(76px, calc(76px + env(safe-area-inset-top)));
+		left: 50%;
+		z-index: 2;
+		max-width: calc(100% - 32px);
+		padding: 8px 14px;
+		border-radius: 16px;
+		background: #393a37;
+		color: #e5e3dd;
+		font-size: 12px;
+		text-align: center;
+		transform: translateX(-50%);
+		pointer-events: none;
+	}
 	.startup-placeholder {
 		display: grid;
 		justify-items: center;

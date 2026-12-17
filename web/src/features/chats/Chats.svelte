@@ -4,12 +4,17 @@
 	import IconX from "@tabler/icons-svelte/icons/x";
 	import { push } from "svelte-spa-router";
 	import type { components } from "../../lib/api/schema";
-	import { createChat, getChat, getChats, searchUsers, unreadCounts } from "./api";
+	import { createChat, getChat, getChats, searchUsers, takePreparedChats, unreadCounts } from "./api";
 	import { createId, notifyError } from "../../lib/api/client";
-	import { websocket, type IncomingMessage } from "../../lib/ws";
+	import { connectionState, websocket, type IncomingMessage } from "../../lib/ws";
+	import { auth } from "../auth/auth.svelte";
+	import { settings } from "../../settings";
 
 	let chats = $state<components["schemas"]["Chat"][]>([]);
 	let loading = $state(true);
+	let hasLoaded = $state(false);
+	let reloadAfterLoading = false;
+	let mounted = false;
 	let error = $state("");
 	let search = $state("");
 	let dialog: HTMLDialogElement;
@@ -59,12 +64,16 @@
 		userQuery = "";
 	}
 
+	function removeSelectedUser(userId: string) {
+		selectedUsers = selectedUsers.filter((user) => user.userId !== userId);
+	}
+
 	function selectUser(user: components["schemas"]["User"]) {
 		if (creating) return;
 		if (chatType === "private") {
 			void openChat({ type: "private", memberIds: [user.userId] });
 		} else if (selectedUsers.some((item) => item.userId === user.userId)) {
-			selectedUsers = selectedUsers.filter((item) => item.userId !== user.userId);
+			removeSelectedUser(user.userId);
 		} else if (selectedUsers.length < 100) {
 			selectedUsers = [...selectedUsers, user];
 		}
@@ -72,7 +81,7 @@
 
 	async function submitChat(event: SubmitEvent) {
 		event.preventDefault();
-		if (chatType !== "group" || !selectedUsers.length || !groupTitle.trim()) {
+		if (chatType !== "group" || !groupTitle.trim()) {
 			return;
 		}
 		await openChat({
@@ -137,22 +146,28 @@
 		loading = true;
 		error = "";
 		try {
-			chats = await getChats();
-			const pending = pendingMessages;
+			const prepared = auth.current.status === "authenticated" ? takePreparedChats(auth.current.userId) : undefined;
+			chats = await (prepared?.promise ?? getChats());
+			hasLoaded = true;
+			const pending = [...(prepared?.incoming ?? []), ...pendingMessages];
 			pendingMessages = [];
 			for (const message of pending) {
-				void updateChat(message);
+				void updateChatPreview(message);
 			}
 		} catch {
 			error = "Не удалось загрузить чаты";
 			notifyError(error);
 		} finally {
 			loading = false;
+			if (reloadAfterLoading && mounted) {
+				reloadAfterLoading = false;
+				void loadChats();
+			}
 		}
 	}
 
 	/** Обновляет последнее сообщение и поднимает чат в списке. */
-	async function updateChat(message: IncomingMessage) {
+	async function updateChatPreview(message: IncomingMessage) {
 		let chat = chats.find((item) => item.id === message.chatId);
 		if (!chat) {
 			try {
@@ -183,15 +198,26 @@
 	}
 
 	onMount(() => {
+		mounted = true;
+		let disconnected = false;
 		const unsubscribe = websocket.onMessage((message) => {
 			if (loading) {
 				pendingMessages.push(message);
 			} else {
-				void updateChat(message);
+				void updateChatPreview(message);
+			}
+		});
+		const unsubscribeConnection = connectionState.subscribe((state) => {
+			if (state !== "connected") {
+				disconnected = true;
+			} else if (disconnected) {
+				disconnected = false;
+				if (loading) reloadAfterLoading = true;
+				else void loadChats();
 			}
 		});
 		void loadChats();
-		return unsubscribe;
+		return () => { mounted = false; unsubscribe(); unsubscribeConnection(); };
 	});
 </script>
 
@@ -204,7 +230,8 @@
 			<input type="search" aria-label="Поиск чатов" placeholder="Поиск чатов" bind:value={search} onblur={() => { search = ""; }} />
 		</label>
 	</header>
-	{#if loading}
+	{#if loading && !hasLoaded}
+		{#if !settings.disableSkeletons}
 		<div role="status" aria-label="Загружаем чаты">
 			<ul aria-hidden="true">
 				{#each [1, 2, 3, 4, 5, 6] as placeholder}
@@ -221,6 +248,7 @@
 				{/each}
 			</ul>
 		</div>
+		{/if}
 	{:else if error}
 		<button class="button" onclick={loadChats}>Повторить</button>
 	{:else if chats.length === 0}
@@ -280,7 +308,7 @@
 					<div class="member-row">
 						<span class="user-avatar" aria-hidden="true"></span>
 						<span class="user-info"><strong>{user.visibleName || user.username || "Пользователь"}</strong>{#if user.username}<small>@{user.username}</small>{/if}</span>
-						<button type="button" class="remove-member" onclick={() => { selectedUsers = selectedUsers.filter((item) => item.userId !== user.userId); }} aria-label={`Убрать ${user.visibleName || user.username}`}><IconX size={16} /></button>
+						<button type="button" class="remove-member" onclick={() => removeSelectedUser(user.userId)} aria-label={`Убрать ${user.visibleName || user.username}`}><IconX size={16} /></button>
 					</div>
 				{/each}
 				<button class="add-member" type="button" onclick={() => { addingUsers = true; }}><IconPlus size={20} /> Добавить участника</button>
@@ -290,7 +318,7 @@
 		{#if selectedUsers.length}
 			<div class="selected-users" aria-label="Выбранные участники">
 				{#each selectedUsers as user (user.userId)}
-					<button type="button" onclick={() => { selectedUsers = selectedUsers.filter((item) => item.userId !== user.userId); }} aria-label={`Убрать ${user.visibleName || user.username}`}>
+					<button type="button" onclick={() => removeSelectedUser(user.userId)} aria-label={`Убрать ${user.visibleName || user.username}`}>
 						{user.visibleName || user.username} <IconX size={15} />
 					</button>
 				{/each}
@@ -303,10 +331,11 @@
 		{:else if users.length}
 			<div class="user-results">
 				{#each users as user (user.userId)}
-					<button type="button" class:selected={chatType === "group" && selectedUsers.some((item) => item.userId === user.userId)} aria-pressed={chatType === "group" ? selectedUsers.some((item) => item.userId === user.userId) : undefined} disabled={creating} onclick={() => selectUser(user)}>
+					{@const selected = selectedUsers.some((item) => item.userId === user.userId)}
+					<button type="button" class:selected={chatType === "group" && selected} aria-pressed={chatType === "group" ? selected : undefined} disabled={creating} onclick={() => selectUser(user)}>
 						<span class="user-avatar" aria-hidden="true"></span>
 						<span class="user-info"><strong>{user.visibleName || user.username || "Пользователь"}</strong>{#if user.username}<small>@{user.username}</small>{/if}</span>
-						{#if chatType === "group"}<span class="user-select" aria-hidden="true">{selectedUsers.some((item) => item.userId === user.userId) ? "✓" : "+"}</span>{/if}
+						{#if chatType === "group"}<span class="user-select" aria-hidden="true">{selected ? "✓" : "+"}</span>{/if}
 					</button>
 				{/each}
 			</div>
@@ -317,7 +346,7 @@
 		{#if addingUsers}
 			<button class="button create-button" type="button" onclick={finishUserSearch}>Готово</button>
 		{:else if chatType === "group"}
-			<button class="button create-button" type="submit" disabled={creating || !selectedUsers.length || (chatType === "group" && !groupTitle.trim())}>Создать чат</button>
+			<button class="button create-button" type="submit" disabled={creating || !groupTitle.trim()}>Создать чат</button>
 		{/if}
 	</form>
 </dialog>
@@ -702,7 +731,6 @@
 		flex: none;
 		width: 54px;
 		height: 54px;
-		border: 1px solid #4d4e49;
 		border-radius: 50%;
 		background: #30312e;
 	}

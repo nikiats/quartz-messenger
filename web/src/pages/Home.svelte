@@ -1,12 +1,14 @@
 <script lang="ts">
-	import { router } from "svelte-spa-router";
 	import IconUser from "@tabler/icons-svelte/icons/user";
 	import { auth, logout } from "../features/auth/auth.svelte";
 	import Chats from "../features/chats/Chats.svelte";
 	import { client, notifyError } from "../lib/api/client";
 	import type { components } from "../lib/api/schema";
+	import { getUser, takePreparedProfile } from "../features/chats/api";
+	import { settings } from "../settings";
 
-	let pending = $state(false);
+	let { page }: { page: "chats" | "profile" } = $props();
+	let loggingOut = $state(false);
 	let profile = $state<components["schemas"]["User"] | null>(null);
 	let profileLoading = $state(false);
 	let profileError = $state("");
@@ -21,12 +23,8 @@
 		profileLoading = true;
 		profileError = "";
 		try {
-			const { data, response } = await client.GET("/users/{id}", {
-				params: { path: { id: userId } },
-			});
-			if (!response.ok || !data) {
-				throw new Error("Не удалось загрузить профиль");
-			}
+			const prepared = takePreparedProfile(userId);
+			const data = await (prepared?.promise ?? getUser(userId));
 			if (auth.current.status === "authenticated" && auth.current.userId === userId) {
 				profile = data;
 			}
@@ -39,7 +37,7 @@
 	}
 
 	$effect(() => {
-		if (router.location === "/me" && profileUserId) {
+		if (page === "profile" && profileUserId) {
 			profile = null;
 			editing = false;
 			void loadProfile(profileUserId);
@@ -90,43 +88,45 @@
 	}
 
 	async function handleLogout() {
-		if (pending) {
+		if (loggingOut) {
 			return;
 		}
-		pending = true;
+		loggingOut = true;
 		try {
 			await logout();
 		} catch {
 			notifyError("Не удалось выйти. Проверьте соединение и попробуйте снова.");
 		} finally {
-			pending = false;
+			loggingOut = false;
 		}
 	}
 </script>
 
 <main class="screen">
 	<div class="phone">
-		<div class="welcome" class:chat-list={auth.current.status === "authenticated" && router.location !== "/me"} class:profile-page={auth.current.status === "authenticated" && router.location === "/me"}>
+		<div class="welcome" class:chat-list={auth.current.status === "authenticated" && page === "chats"} class:profile-page={auth.current.status === "authenticated" && page === "profile"}>
 			{#if auth.current.status === "authenticated"}
-				{#if router.location === "/me"}
+				{#if page === "profile"}
 					{#if profileLoading}
-						<div class="profile-placeholder" role="status" aria-label="Загружаем профиль">
-							<div class="skeleton placeholder-avatar" aria-hidden="true"></div>
-							<div class="placeholder-name" aria-hidden="true">
-								<div class="skeleton placeholder-name-line"></div>
-								<div class="skeleton placeholder-username"></div>
+						{#if !settings.disableSkeletons}
+							<div class="profile-placeholder" role="status" aria-label="Загружаем профиль">
+								<div class="skeleton placeholder-avatar" aria-hidden="true"></div>
+								<div class="placeholder-name" aria-hidden="true">
+									<div class="skeleton placeholder-name-line"></div>
+									<div class="skeleton placeholder-username"></div>
+								</div>
+								<div class="placeholder-fields" aria-hidden="true">
+									{#each [1, 2] as placeholder}
+										<div class="profile-field">
+											<div class="skeleton placeholder-label"></div>
+											<div class="skeleton placeholder-value"></div>
+										</div>
+									{/each}
+								</div>
+								<div class="skeleton placeholder-button" aria-hidden="true"></div>
+								<div class="skeleton placeholder-button" aria-hidden="true"></div>
 							</div>
-							<div class="placeholder-fields" aria-hidden="true">
-								{#each [1, 2] as placeholder}
-									<div class="profile-field">
-										<div class="skeleton placeholder-label"></div>
-										<div class="skeleton placeholder-value"></div>
-									</div>
-								{/each}
-							</div>
-							<div class="skeleton placeholder-button" aria-hidden="true"></div>
-							<div class="skeleton placeholder-button" aria-hidden="true"></div>
-						</div>
+						{/if}
 					{:else if profile}
 						<div class="profile-avatar" aria-hidden="true"><IconUser size={38} stroke={1.4} /></div>
 						<div class="profile-title">
@@ -167,7 +167,7 @@
 						<button class="button" onclick={() => void loadProfile(auth.current.status === "authenticated" ? auth.current.userId : "")}>Повторить</button>
 					{/if}
 					{#if profile && !profileLoading}
-						<button class="button logout" onclick={handleLogout} disabled={pending}>Выйти</button>
+						<button class="button logout" onclick={handleLogout} disabled={loggingOut}>Выйти</button>
 					{/if}
 				{:else}
 					<Chats />
@@ -264,7 +264,6 @@
 		place-items: center;
 		width: 84px;
 		height: 84px;
-		border: 1px solid #4d4e49;
 		border-radius: 50%;
 		background: #30312e;
 		color: #d4d2c9;
