@@ -76,6 +76,37 @@ export async function getChat(id: string) {
 	return data;
 }
 
+export async function getMembers(id: string) {
+	const { data, response } = await client.GET('/chats/{id}/members', { params: { path: { id } } });
+	if (!response.ok || !data) throw new Error('Не удалось загрузить участников');
+	return data;
+}
+
+export async function getUser(id: string) {
+	const { data, response } = await client.GET('/users/{id}', { params: { path: { id } } });
+	if (!response.ok || !data) throw new Error('Не удалось загрузить пользователя');
+	return data;
+}
+
+export async function addMember(id: string, userId: string) {
+	const { response } = await client.POST('/chats/{id}/members', {
+		params: { path: { id } }, body: { userId },
+	});
+	if (!response.ok) throw new Error('Не удалось добавить участника');
+}
+
+export async function removeMember(id: string, userId: string) {
+	const { response } = await client.DELETE('/chats/{id}/members/{userId}', {
+		params: { path: { id, userId } },
+	});
+	if (!response.ok) throw new Error('Не удалось удалить участника');
+}
+
+export async function deleteChat(id: string) {
+	const { response } = await client.DELETE('/chats/{id}', { params: { path: { id } } });
+	if (!response.ok) throw new Error('Не удалось удалить чат');
+}
+
 /** Загружает страницу сообщений до указанного сообщения. */
 export async function getMessages(id: string, before: string) {
 	const { data, response } = await client.GET('/chats/{id}/messages', {

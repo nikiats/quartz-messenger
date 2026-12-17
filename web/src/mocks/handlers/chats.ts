@@ -12,6 +12,7 @@ type CreatedChat = {
 };
 
 const CREATED_CHATS_STORAGE_KEY = 'quartz.mock.chats';
+const DELETED_CHATS_STORAGE_KEY = 'quartz.mock.deletedChats';
 
 const sentMessages = new Map<string, components['schemas']['Message']>();
 const sentMessageIds = new Set<string>();
@@ -26,6 +27,11 @@ function saveCreatedChats(chats: CreatedChat[]) {
 	localStorage.setItem(CREATED_CHATS_STORAGE_KEY, JSON.stringify(chats));
 }
 
+function getMockChat(id: string) {
+	const deleted: string[] = JSON.parse(localStorage.getItem(DELETED_CHATS_STORAGE_KEY) ?? '[]');
+	return deleted.includes(id) ? undefined : MOCK_CHATS.find((chat) => chat.id === id);
+}
+
 function createdChatForUser(created: CreatedChat, userId: string) {
 	if (created.chat.type === 'group') {
 		return created.chat;
@@ -37,6 +43,7 @@ function createdChatForUser(created: CreatedChat, userId: string) {
 
 /** Добавляет входящее сообщение в историю мока. */
 export function addIncomingMessage(chatId: string, text: string) {
+	if (!getMockChat(chatId)) return;
 	const message: components['schemas']['Message'] = {
 		id: String(++nextMessageId),
 		chatId,
@@ -81,7 +88,7 @@ export const chatHandlers = [
 			}
 		}
 		for (const chat of MOCK_CHATS) {
-			chats.push(chatForUser(chat, session.userId));
+			if (getMockChat(chat.id)) chats.push(chatForUser(chat, session.userId));
 		}
 		return HttpResponse.json(chats);
 	}),
@@ -131,7 +138,7 @@ export const chatHandlers = [
 			return HttpResponse.json({ code: 'authorization_failed', message: 'authorization failed' }, { status: 401 });
 		}
 		const created = readCreatedChats().find((item) => item.chat.id === params.id && item.memberIds.includes(session.userId));
-		const chat = created ? createdChatForUser(created, session.userId) : MOCK_CHATS.find((item) => item.id === params.id);
+		const chat = created ? createdChatForUser(created, session.userId) : getMockChat(String(params.id));
 		if (!chat) {
 			return HttpResponse.json({ code: 'chat_not_found', message: 'chat not found' }, { status: 404 });
 		}
@@ -144,7 +151,7 @@ export const chatHandlers = [
 			return HttpResponse.json({ code: 'authorization_failed', message: 'authorization failed' }, { status: 401 });
 		}
 		const created = readCreatedChats().find((item) => item.chat.id === params.id && item.memberIds.includes(session.userId));
-		const chat = created?.chat ?? MOCK_CHATS.find((item) => item.id === params.id);
+		const chat = created?.chat ?? getMockChat(String(params.id));
 		if (!chat) {
 			return HttpResponse.json({ code: 'chat_not_found', message: 'chat not found' }, { status: 404 });
 		}
@@ -180,7 +187,7 @@ export const chatHandlers = [
 		}
 		const createdChats = readCreatedChats();
 		const created = createdChats.find((item) => item.chat.id === params.id && item.memberIds.includes(session.userId));
-		const chat = created?.chat ?? MOCK_CHATS.find((item) => item.id === params.id);
+		const chat = created?.chat ?? getMockChat(String(params.id));
 		if (!chat) {
 			return HttpResponse.json({ code: 'chat_not_found', message: 'chat not found' }, { status: 404 });
 		}
@@ -221,5 +228,63 @@ export const chatHandlers = [
 			saveCreatedChats(createdChats);
 		}
 		return HttpResponse.json(message, { status: 201 });
+	}),
+
+	http.get('/api/chats/:id/members', ({ params, request }) => {
+		const session = getSession(request);
+		if (!session) return HttpResponse.json({ code: 'authorization_failed' }, { status: 401 });
+		const created = readCreatedChats().find((item) => item.chat.id === params.id && item.memberIds.includes(session.userId));
+		const mock = getMockChat(String(params.id));
+		if (!created && !mock) return HttpResponse.json({ code: 'chat_not_found' }, { status: 404 });
+		const ids = created?.memberIds ?? [session.userId, session.userId === MOCK_MESSAGE_OTHER_USER_ID ? MOCK_MESSAGE_CURRENT_USER_ID : MOCK_MESSAGE_OTHER_USER_ID];
+		return HttpResponse.json(ids.map((userId) => ({
+			userId, role: created?.ownerId === userId ? 'admin' : 'regular', joinedAt: '2026-01-01T00:00:00Z',
+		})));
+	}),
+
+	http.post('/api/chats/:id/members', async ({ params, request }) => {
+		const session = getSession(request);
+		if (!session) return HttpResponse.json({ code: 'authorization_failed' }, { status: 401 });
+		const chats = readCreatedChats();
+		const created = chats.find((item) => item.chat.id === params.id && item.memberIds.includes(session.userId));
+		if (!created) return HttpResponse.json({ code: 'chat_not_found' }, { status: 404 });
+		if (created.chat.type !== 'group' || created.ownerId !== session.userId) return HttpResponse.json({ code: 'need_privileges' }, { status: 403 });
+		const { userId } = await request.json() as components['schemas']['MemberAdd'];
+		if (!getMockProfile(userId)) return HttpResponse.json({ code: 'user_not_found' }, { status: 404 });
+		if (created.memberIds.includes(userId)) return HttpResponse.json({ code: 'already_member' }, { status: 409 });
+		created.memberIds.push(userId);
+		saveCreatedChats(chats);
+		return new HttpResponse(null, { status: 201 });
+	}),
+
+	http.delete('/api/chats/:id/members/:userId', ({ params, request }) => {
+		const session = getSession(request);
+		if (!session) return HttpResponse.json({ code: 'authorization_failed' }, { status: 401 });
+		const chats = readCreatedChats();
+		const created = chats.find((item) => item.chat.id === params.id && item.memberIds.includes(session.userId));
+		if (!created) return HttpResponse.json({ code: 'chat_not_found' }, { status: 404 });
+		if (created.chat.type !== 'group' || (params.userId !== session.userId && created.ownerId !== session.userId)) return HttpResponse.json({ code: 'need_privileges' }, { status: 403 });
+		if (!created.memberIds.includes(String(params.userId))) return HttpResponse.json({ code: 'member_not_found' }, { status: 404 });
+		created.memberIds = created.memberIds.filter((id) => id !== params.userId);
+		if (!created.memberIds.length) chats.splice(chats.indexOf(created), 1);
+		else if (created.ownerId === params.userId) created.ownerId = created.memberIds[0];
+		saveCreatedChats(chats);
+		return new HttpResponse(null, { status: 204 });
+	}),
+
+	http.delete('/api/chats/:id', ({ params, request }) => {
+		const session = getSession(request);
+		if (!session) return HttpResponse.json({ code: 'authorization_failed' }, { status: 401 });
+		const chats = readCreatedChats();
+		const created = chats.find((item) => item.chat.id === params.id && item.memberIds.includes(session.userId));
+		if (created) {
+			if (created.chat.type === 'group' && created.ownerId !== session.userId) return HttpResponse.json({ code: 'need_privileges' }, { status: 403 });
+			chats.splice(chats.indexOf(created), 1);
+			saveCreatedChats(chats);
+		} else if (getMockChat(String(params.id))) {
+			const deleted: string[] = JSON.parse(localStorage.getItem(DELETED_CHATS_STORAGE_KEY) ?? '[]');
+			localStorage.setItem(DELETED_CHATS_STORAGE_KEY, JSON.stringify([...deleted, params.id]));
+		} else return HttpResponse.json({ code: 'chat_not_found' }, { status: 404 });
+		return new HttpResponse(null, { status: 204 });
 	}),
 ];

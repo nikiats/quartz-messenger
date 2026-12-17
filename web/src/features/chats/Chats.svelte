@@ -23,6 +23,7 @@
 	let searching = $state(false);
 	let searchFailed = $state(false);
 	let creating = $state(false);
+	let createError = $state("");
 	let clientRequestId = "";
 	let filteredChats = $derived.by(() => {
 		const query = search.trim().toLocaleLowerCase();
@@ -40,6 +41,7 @@
 		groupTitle = "";
 		userQuery = "";
 		selectedUsers = [];
+		createError = "";
 		clientRequestId = createId();
 		dialogOpen = true;
 		dialog.showModal();
@@ -49,6 +51,7 @@
 		chatType = type;
 		userQuery = "";
 		selectedUsers = [];
+		createError = "";
 	}
 
 	function finishUserSearch() {
@@ -57,8 +60,9 @@
 	}
 
 	function selectUser(user: components["schemas"]["User"]) {
+		if (creating) return;
 		if (chatType === "private") {
-			selectedUsers = [user];
+			void openChat({ type: "private", memberIds: [user.userId] });
 		} else if (selectedUsers.some((item) => item.userId === user.userId)) {
 			selectedUsers = selectedUsers.filter((item) => item.userId !== user.userId);
 		} else if (selectedUsers.length < 100) {
@@ -68,20 +72,27 @@
 
 	async function submitChat(event: SubmitEvent) {
 		event.preventDefault();
-		if (creating || !selectedUsers.length || (chatType === "group" && !groupTitle.trim())) {
+		if (chatType !== "group" || !selectedUsers.length || !groupTitle.trim()) {
 			return;
 		}
+		await openChat({
+			type: "group",
+			memberIds: selectedUsers.map((user) => user.userId),
+			title: groupTitle.trim(),
+			clientRequestId,
+		});
+	}
+
+	async function openChat(data: components["schemas"]["ChatCreate"]) {
+		if (creating) return;
 		creating = true;
+		createError = "";
 		try {
-			const chat = await createChat({
-				type: chatType,
-				memberIds: selectedUsers.map((user) => user.userId),
-				...(chatType === "group" ? { title: groupTitle.trim(), clientRequestId } : {}),
-			});
+			const chat = await createChat(data);
 			dialog.close();
 			await push(`/chats/${chat.id}`);
 		} catch {
-			notifyError("Не удалось создать чат. Попробуйте снова.");
+			createError = data.type === "group" ? "Не удалось создать чат. Попробуйте снова." : "Не удалось открыть чат. Попробуйте снова.";
 		} finally {
 			creating = false;
 		}
@@ -257,8 +268,8 @@
 		</header>
 		{#if !addingUsers}
 			<div class="chat-types" aria-label="Тип чата">
-				<button type="button" class:active={chatType === "private"} aria-pressed={chatType === "private"} onclick={() => selectChatType("private")}>Личный</button>
-				<button type="button" class:active={chatType === "group"} aria-pressed={chatType === "group"} onclick={() => selectChatType("group")}>Групповой</button>
+				<button type="button" class:active={chatType === "private"} aria-pressed={chatType === "private"} disabled={creating} onclick={() => selectChatType("private")}>Личный</button>
+				<button type="button" class:active={chatType === "group"} aria-pressed={chatType === "group"} disabled={creating} onclick={() => selectChatType("group")}>Групповой</button>
 			</div>
 		{/if}
 		{#if chatType === "group" && !addingUsers}
@@ -275,7 +286,7 @@
 				<button class="add-member" type="button" onclick={() => { addingUsers = true; }}><IconPlus size={20} /> Добавить участника</button>
 			</div>
 		{:else}
-		<input class="dialog-input" type="search" aria-label="Поиск пользователей" placeholder="Поиск по имени пользователя" bind:value={userQuery} />
+		<input class="dialog-input" type="search" aria-label="Поиск пользователей" placeholder="Поиск по имени пользователя" disabled={creating} bind:value={userQuery} />
 		{#if selectedUsers.length}
 			<div class="selected-users" aria-label="Выбранные участники">
 				{#each selectedUsers as user (user.userId)}
@@ -292,18 +303,20 @@
 		{:else if users.length}
 			<div class="user-results">
 				{#each users as user (user.userId)}
-					<button type="button" class:selected={selectedUsers.some((item) => item.userId === user.userId)} aria-pressed={selectedUsers.some((item) => item.userId === user.userId)} onclick={() => selectUser(user)}>
+					<button type="button" class:selected={chatType === "group" && selectedUsers.some((item) => item.userId === user.userId)} aria-pressed={chatType === "group" ? selectedUsers.some((item) => item.userId === user.userId) : undefined} disabled={creating} onclick={() => selectUser(user)}>
 						<span class="user-avatar" aria-hidden="true"></span>
 						<span class="user-info"><strong>{user.visibleName || user.username || "Пользователь"}</strong>{#if user.username}<small>@{user.username}</small>{/if}</span>
-						<span class="user-select" aria-hidden="true">{selectedUsers.some((item) => item.userId === user.userId) ? "✓" : "+"}</span>
+						{#if chatType === "group"}<span class="user-select" aria-hidden="true">{selectedUsers.some((item) => item.userId === user.userId) ? "✓" : "+"}</span>{/if}
 					</button>
 				{/each}
 			</div>
 		{/if}
 		{/if}
+		{#if createError}<p role="alert">{createError}</p>{/if}
+		{#if creating && chatType === "private"}<p class="search-status" role="status">Открываем чат...</p>{/if}
 		{#if addingUsers}
 			<button class="button create-button" type="button" onclick={finishUserSearch}>Готово</button>
-		{:else}
+		{:else if chatType === "group"}
 			<button class="button create-button" type="submit" disabled={creating || !selectedUsers.length || (chatType === "group" && !groupTitle.trim())}>Создать чат</button>
 		{/if}
 	</form>

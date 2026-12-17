@@ -2,18 +2,23 @@
 	import { onMount, tick, untrack } from "svelte";
 	import IconChevronLeft from "@tabler/icons-svelte/icons/chevron-left";
 	import IconArrowUp from "@tabler/icons-svelte/icons/arrow-up";
+	import IconUser from "@tabler/icons-svelte/icons/user";
+	import IconUsers from "@tabler/icons-svelte/icons/users";
+	import IconPlus from "@tabler/icons-svelte/icons/plus";
+	import { push } from "svelte-spa-router";
 	import type { components } from "../../lib/api/schema";
 	import { auth } from "../auth/auth.svelte";
 	import { createId, notifyError } from "../../lib/api/client";
 	import { settings } from "../../settings";
 	import { websocket, type IncomingMessage } from "../../lib/ws";
-	import { getChat, getFirstUnreadMessage, getMessages, markChatRead, sendMessage } from "./api";
+	import { addMember, deleteChat, getChat, getFirstUnreadMessage, getMembers, getMessages, getUser, markChatRead, removeMember, searchUsers, sendMessage } from "./api";
 
 	type ChatMessage = components["schemas"]["Message"] & {
 		localId?: string;
 		sending?: boolean;
 		failed?: boolean;
 	};
+	type Member = components["schemas"]["Member"] & { user: components["schemas"]["User"] };
 
 	let { params }: { params: { id: string } } = $props();
 	let chat = $state<components["schemas"]["Chat"] | null>(null);
@@ -32,9 +37,136 @@
 	let lastReadId: string | null = null;
 	let readStorageKey = "";
 	let restoringPosition = false;
+	let view = $state<"chat" | "profile" | "member" | "add">("chat");
+	let members = $state<Member[]>([]);
+	let profileLoading = $state(false);
+	let profileFailed = $state(false);
+	let selectedMember = $state<Member | null>(null);
+	let userQuery = $state("");
+	let foundUsers = $state<components["schemas"]["User"][]>([]);
+	let searching = $state(false);
+	let searchFailed = $state(false);
+	let busy = $state(false);
+	let confirmation = $state<"delete" | "leave" | "remove" | null>(null);
+	let confirmationError = $state("");
+	let confirmDialog: HTMLDialogElement;
+	let profileRequest = 0;
+	let userId = $derived(auth.current.status === "authenticated" ? auth.current.userId : "");
+	let isAdmin = $derived(members.some((member) => member.userId === userId && member.role === "admin"));
+	let orderedMembers = $derived([...members].sort((a, b) => Number(b.userId === userId) - Number(a.userId === userId)));
+	let otherMember = $derived(members.find((member) => member.userId !== userId));
 	const timeFormat = new Intl.DateTimeFormat("ru-RU", {
 		hour: "2-digit",
 		minute: "2-digit",
+	});
+
+	async function loadProfile() {
+		if (!chat) return;
+		const current = ++profileRequest;
+		const id = chat.id;
+		profileLoading = true;
+		profileFailed = false;
+		try {
+			const list = await getMembers(id);
+			const profiles = await Promise.allSettled(list.map((member) => getUser(member.userId)));
+			if (current !== profileRequest) return;
+			members = list.map((member, index) => ({
+				...member,
+				user: profiles[index].status === "fulfilled" ? profiles[index].value : { userId: member.userId },
+			}));
+		} catch {
+			if (current === profileRequest) {
+				profileFailed = true;
+				notifyError("Не удалось загрузить информацию о чате.");
+			}
+		} finally {
+			if (current === profileRequest) profileLoading = false;
+		}
+	}
+
+	function openProfile() {
+		if (!chat) return;
+		view = "profile";
+		members = [];
+		void loadProfile();
+	}
+
+	function closeProfile() {
+		profileRequest++;
+		view = "chat";
+	}
+
+	function askConfirmation(action: "delete" | "leave" | "remove") {
+		confirmation = action;
+		confirmationError = "";
+		confirmDialog.showModal();
+	}
+
+	async function confirmAction() {
+		if (!chat || !confirmation || busy) return;
+		const action = confirmation;
+		const id = chat.id;
+		const memberId = selectedMember?.userId;
+		busy = true;
+		confirmationError = "";
+		try {
+			if (action === "delete") await deleteChat(id);
+			else if (action === "leave") await removeMember(id, userId);
+			else if (memberId) await removeMember(id, memberId);
+			else return;
+			confirmDialog.close();
+			if (action === "remove") {
+				view = "profile";
+				selectedMember = null;
+				await loadProfile();
+			} else {
+				markChatRead(id);
+				await push("/");
+			}
+		} catch {
+			confirmationError = "Не удалось выполнить действие. Попробуйте снова.";
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function selectUser(user: components["schemas"]["User"]) {
+		if (!chat || busy) return;
+		busy = true;
+		try {
+			await addMember(chat.id, user.userId);
+			view = "profile";
+			userQuery = "";
+			await loadProfile();
+		} catch {
+			notifyError("Не удалось добавить участника. Обновите список и попробуйте снова.");
+		} finally {
+			busy = false;
+		}
+	}
+
+	$effect(() => {
+		const query = userQuery.trim().replace(/^@/, "");
+		searchFailed = false;
+		if (view !== "add" || !query) {
+			foundUsers = [];
+			searching = false;
+			return;
+		}
+		let active = true;
+		searching = true;
+		foundUsers = [];
+		const timer = setTimeout(async () => {
+			try {
+				const users = await searchUsers(query);
+				if (active) foundUsers = users;
+			} catch {
+				if (active) searchFailed = true;
+			} finally {
+				if (active) searching = false;
+			}
+		}, 300);
+		return () => { active = false; clearTimeout(timer); };
 	});
 
 	/** Загружает чат и последнюю страницу сообщений. */
@@ -221,6 +353,13 @@
 		messageInput.style.height = `${messageInput.scrollHeight + borderHeight}px`;
 	}
 
+	function handleMessageKeydown(event: KeyboardEvent) {
+		if (event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey && !event.isComposing) {
+			event.preventDefault();
+			(event.currentTarget as HTMLTextAreaElement).form?.requestSubmit();
+		}
+	}
+
 	/** Показывает сообщение и отправляет его на сервер. */
 	async function submitMessage(event: SubmitEvent) {
 		event.preventDefault();
@@ -271,6 +410,10 @@
 	$effect(() => {
 		const id = params.id;
 		const currentRequest = ++requestId;
+		profileRequest++;
+		view = "chat";
+		members = [];
+		selectedMember = null;
 		chat = null;
 		messages = [];
 		pendingMessages = [];
@@ -296,11 +439,14 @@
 	<div class="phone chat-phone">
 		<header class="chat-header">
 			<a href="#/" aria-label="Назад к чатам"><IconChevronLeft size={28} stroke={3} /></a>
-			<div class="avatar" aria-hidden="true"></div>
 			{#if loading && !chat}
+				<div class="avatar" aria-hidden="true"></div>
 				<div class="skeleton placeholder-title" aria-hidden="true"></div>
-			{:else}
-				<strong>{chat?.title || "Чат"}</strong>
+			{:else if chat}
+				<button class="chat-heading" type="button" onclick={openProfile} aria-label={chat.type === "group" ? "Открыть профиль группы" : "Открыть профиль пользователя"}>
+					<span class="avatar" aria-hidden="true"></span>
+					<strong>{chat.title || "Чат"}</strong>
+				</button>
 			{/if}
 		</header>
 		<div class="messages" bind:this={messageList} onscroll={handleScroll}>
@@ -351,7 +497,7 @@
 		</div>
 		{#if chat && auth.current.status === "authenticated"}
 			<form class="composer" onsubmit={submitMessage}>
-				<textarea aria-label="Сообщение" placeholder="Сообщение" maxlength="1000" rows="1" bind:this={messageInput} bind:value={messageText} oninput={resizeMessageInput}></textarea>
+				<textarea aria-label="Сообщение" placeholder="Сообщение" maxlength="1000" rows="1" bind:this={messageInput} bind:value={messageText} oninput={resizeMessageInput} onkeydown={handleMessageKeydown}></textarea>
 				<button type="submit" aria-label="Отправить сообщение" disabled={!messageText.trim()}>
 					<IconArrowUp size={22} stroke={2.5} />
 				</button>
@@ -362,8 +508,89 @@
 				<div class="skeleton placeholder-send"></div>
 			</div>
 		{/if}
+		{#if view !== "chat" && chat}
+			<section class="profile-view" aria-label={view === "add" ? "Добавление участника" : view === "member" ? "Профиль участника" : chat.type === "group" ? "Профиль группы" : "Профиль пользователя"}>
+				<header class="chat-header profile-header">
+					<button class="back-button" type="button" aria-label="Назад" disabled={busy} onclick={() => { if (view === "profile") closeProfile(); else { view = "profile"; userQuery = ""; } }}><IconChevronLeft size={28} stroke={3} /></button>
+					<strong>{view === "add" ? "Добавить участника" : view === "member" ? "Участник" : chat.type === "group" ? "Группа" : "Профиль"}</strong>
+				</header>
+				<div class="profile-content">
+					{#if view === "add"}
+						<input class="user-search" type="search" aria-label="Поиск пользователей" placeholder="Поиск по имени пользователя" bind:value={userQuery} />
+						{#if searching}
+							<p class="profile-status" role="status">Ищем пользователей...</p>
+						{:else if searchFailed}
+							<p class="profile-status">Не удалось найти пользователей. Попробуйте изменить запрос.</p>
+						{:else if userQuery.trim() && foundUsers.length === 0}
+							<p class="profile-status">Пользователи не найдены</p>
+						{:else}
+							<div class="member-list">
+								{#each foundUsers as user (user.userId)}
+									{@const alreadyMember = members.some((member) => member.userId === user.userId)}
+									<button class="member-row" type="button" disabled={busy || alreadyMember} onclick={() => selectUser(user)}>
+										<span class="member-avatar" aria-hidden="true"></span>
+										<span class="member-info"><strong>{user.visibleName || user.username || "Пользователь"}</strong>{#if user.username}<small>@{user.username}</small>{/if}</span>
+										{#if alreadyMember}<small>Участник</small>{:else}<IconPlus size={20} />{/if}
+									</button>
+								{/each}
+							</div>
+						{/if}
+					{:else if view === "member" && selectedMember}
+						<div class="profile-identity">
+							<div class="profile-avatar"><IconUser size={38} stroke={1.4} /></div>
+							<strong>{selectedMember.user.visibleName || selectedMember.user.username || "Пользователь"}</strong>
+							{#if selectedMember.user.username}<span>@{selectedMember.user.username}</span>{/if}
+						</div>
+						{#if isAdmin && selectedMember.userId !== userId}
+							<button class="button danger" type="button" onclick={() => askConfirmation("remove")}>Исключить из чата</button>
+						{/if}
+					{:else}
+						<div class="profile-identity">
+							<div class="profile-avatar">{#if chat.type === "group"}<IconUsers size={38} stroke={1.4} />{:else}<IconUser size={38} stroke={1.4} />{/if}</div>
+							<strong>{chat.type === "private" ? otherMember?.user.visibleName || otherMember?.user.username || chat.title || "Пользователь" : chat.title || "Группа"}</strong>
+							{#if chat.type === "private" && otherMember?.user.username}<span>@{otherMember.user.username}</span>{/if}
+						</div>
+						{#if profileLoading}
+							<p class="profile-status" role="status">Загружаем информацию...</p>
+						{:else if profileFailed}
+							<button class="button secondary" type="button" onclick={loadProfile}>Повторить</button>
+						{:else if chat.type === "group"}
+							<div class="members-heading"><span>Участники · {members.length}</span></div>
+							<div class="member-list">
+								{#each orderedMembers as member (member.userId)}
+									<button class="member-row" type="button" onclick={() => { selectedMember = member; view = "member"; }}>
+										<span class="member-avatar" aria-hidden="true"></span>
+										<span class="member-info"><strong>{member.userId === userId ? `${member.user.visibleName || member.user.username || "Пользователь"} (вы)` : member.user.visibleName || member.user.username || "Пользователь"}</strong>{#if member.user.username}<small>@{member.user.username}</small>{/if}</span>
+										<span class="role-badge">{member.role === "admin" ? "Админ" : "Участник"}</span>
+									</button>
+								{/each}
+							</div>
+							{#if isAdmin}<button class="add-member" type="button" onclick={() => { view = "add"; }}><IconPlus size={20} /> Добавить участника</button>{/if}
+						{/if}
+						{#if chat.type === "private" || (!profileLoading && !profileFailed && isAdmin)}
+							<button class="button danger" type="button" onclick={() => askConfirmation("delete")}>{chat.type === "group" ? "Удалить группу" : "Удалить чат"}</button>
+						{/if}
+						{#if chat.type === "group" && !profileLoading && !profileFailed}
+							<button class="button danger" type="button" onclick={() => askConfirmation("leave")}>Выйти из группы</button>
+						{/if}
+					{/if}
+				</div>
+			</section>
+		{/if}
 	</div>
 </main>
+
+<dialog bind:this={confirmDialog} oncancel={(event) => { if (busy) event.preventDefault(); }} aria-labelledby="confirm-title">
+	<div class="confirmation">
+		<h2 id="confirm-title">{confirmation === "remove" ? "Исключить участника?" : confirmation === "leave" ? "Выйти из группы?" : chat?.type === "group" ? "Удалить группу?" : "Удалить чат?"}</h2>
+		<p>{confirmation === "remove" ? `Исключить ${selectedMember?.user.visibleName || selectedMember?.user.username || "участника"} из группы?` : confirmation === "leave" ? "Вы больше не будете участником группы." : "Чат будет удалён для всех участников."}</p>
+		{#if confirmationError}<p class="confirmation-error" role="alert">{confirmationError}</p>{/if}
+		<div class="confirmation-actions">
+			<button class="button secondary" type="button" disabled={busy} onclick={() => confirmDialog.close()}>Отмена</button>
+			<button class="button danger" type="button" disabled={busy} onclick={confirmAction}>{confirmation === "remove" ? "Исключить" : confirmation === "leave" ? "Выйти" : "Удалить"}</button>
+		</div>
+	</div>
+</dialog>
 
 <style>
 	.chat-phone {
@@ -396,6 +623,153 @@
 		outline: 2px solid #d1cfc7;
 		outline-offset: 2px;
 	}
+
+	.chat-heading, .back-button {
+		display: flex;
+		align-items: center;
+		gap: 16px;
+		min-width: 0;
+		padding: 0;
+		border: 0;
+		background: transparent;
+		color: #f0efeb;
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.chat-heading strong {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.back-button {
+		justify-content: center;
+		width: 44px;
+		height: 44px;
+		flex: none;
+	}
+
+	.chat-heading:focus-visible, .back-button:focus-visible, .member-row:focus-visible, .add-member:focus-visible {
+		outline: 2px solid #d1cfc7;
+		outline-offset: 2px;
+	}
+
+	.profile-view {
+		position: absolute;
+		inset: 0;
+		z-index: 1;
+		display: flex;
+		flex-direction: column;
+		background: #171818;
+	}
+
+	.profile-header { flex: none; }
+
+	.profile-content {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		gap: 16px;
+		min-height: 0;
+		padding: 32px 24px max(24px, env(safe-area-inset-bottom));
+		overflow-y: auto;
+	}
+
+	.profile-identity {
+		display: grid;
+		justify-items: center;
+		gap: 8px;
+		margin-bottom: 12px;
+		text-align: center;
+		overflow-wrap: anywhere;
+	}
+
+	.profile-avatar {
+		display: grid;
+		place-items: center;
+		width: 84px;
+		height: 84px;
+		margin-bottom: 8px;
+		border: 1px solid #4d4e49;
+		border-radius: 50%;
+		background: #30312e;
+		color: #d4d2c9;
+	}
+
+	.profile-identity strong { font-size: 22px; font-weight: 700; }
+	.profile-identity span, .members-heading, .profile-status { color: #a1a19b; font-size: 13px; }
+	.profile-status { line-height: 1.4; text-align: center; }
+	.member-list { display: grid; }
+
+	.member-row {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		min-width: 0;
+		padding: 10px 4px;
+		border: 0;
+		background: transparent;
+		color: #f0efeb;
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.member-row:disabled { color: #a1a19b; cursor: default; }
+	.member-row > small { color: #a1a19b; font-size: 12px; }
+	.member-avatar { flex: none; width: 42px; height: 42px; border-radius: 50%; background: #41423e; }
+	.member-info { display: grid; flex: 1; gap: 4px; min-width: 0; }
+	.member-info strong { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+	.member-info small { color: #a1a19b; font-size: 12px; }
+	.role-badge { flex: none; padding: 6px 9px; border-radius: 12px; background: #393a37; color: #d1cfc7; font-size: 11px; }
+
+	.add-member {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		min-height: 42px;
+		padding: 0 4px;
+		border: 0;
+		background: transparent;
+		color: #d1cfc7;
+		font: inherit;
+		cursor: pointer;
+	}
+
+	.user-search {
+		width: 100%;
+		min-height: 48px;
+		padding: 12px 16px;
+		border: 1px solid #393a37;
+		border-radius: 22px;
+		background: #252624;
+		color: #f0efeb;
+		font: inherit;
+	}
+
+	.user-search::placeholder { color: #a1a19b; }
+	.secondary, .danger { background: #30312e; color: #e5e3dd; }
+	.danger { color: #ff9a9f; }
+	.secondary:hover:not(:disabled), .danger:hover:not(:disabled) { background: #42433e; }
+
+	dialog {
+		width: min(calc(100% - 32px), 390px);
+		padding: 0;
+		border: 0;
+		border-radius: 24px;
+		background: #252624;
+		color: #f0efeb;
+	}
+
+	dialog::backdrop { background: #000a; }
+	.confirmation { display: grid; gap: 16px; padding: 24px; }
+	.confirmation h2 { font-size: 20px; font-weight: 600; }
+	.confirmation p { color: #a1a19b; font-size: 14px; line-height: 1.4; }
+	.confirmation .confirmation-error { color: #ff9a9f; }
+	.confirmation-actions { display: flex; gap: 8px; }
+	.confirmation-actions .button { flex: 1; min-width: 0; padding-right: 10px; padding-left: 10px; }
 
 	.avatar {
 		flex: none;
@@ -507,6 +881,10 @@
 		align-self: flex-end;
 		border-radius: 16px 16px 4px 16px;
 		background: #55574f;
+	}
+
+	.message p {
+		white-space: pre-wrap;
 	}
 
 	.message.sending {

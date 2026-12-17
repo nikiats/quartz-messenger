@@ -16,6 +16,7 @@ export const websocketHandlers = [
 			const text = MOCK_WS_TEXTS[messageNumber % MOCK_WS_TEXTS.length];
 			messageNumber++;
 			const message = addIncomingMessage(chatId, text);
+			if (!message) return;
 			client.send(JSON.stringify({
 				method: 'receiveMessage',
 				data: {
