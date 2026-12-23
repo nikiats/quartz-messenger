@@ -2,6 +2,7 @@ package config
 
 import "time"
 
+// Config содержит конфигурацию шлюза.
 type Config struct {
 	WSAddress          string        `env:"WS_ADDR,notEmpty"`
 	NATSUrl            string        `env:"NATS_URL,notEmpty"`

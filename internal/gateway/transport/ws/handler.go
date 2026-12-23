@@ -1,3 +1,5 @@
+// ws содержит ws.Handler для запуска WebSocket сервера
+// с целью поддержки долговременных соединений с пользователями.
 package ws
 
 import (
@@ -7,20 +9,22 @@ import (
 
 	"quartz/internal/common/auth"
 	"quartz/internal/gateway/messenger"
-	"quartz/internal/gateway/usecase"
+	"quartz/internal/gateway/service"
 )
 
+// Handler является реализацией http.Handler, обслуживающей WebSocket соединения.
 type Handler struct {
 	auth           *auth.Authentication
 	messenger      *messenger.Client
-	hub            *usecase.Hub
+	hub            *service.Gateway
 	originPatterns []string
 }
 
+// NewHandler создает Handler для обслуживания WebSocket соединений.
 func NewHandler(
 	authentication *auth.Authentication,
 	messengerClient *messenger.Client,
-	hub *usecase.Hub,
+	hub *service.Gateway,
 	originPatterns []string,
 ) *Handler {
 	return &Handler{
@@ -31,6 +35,7 @@ func NewHandler(
 	}
 }
 
+// ServeHTTP реализует обработку WebSocket соединения с пользователем.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		OriginPatterns: h.originPatterns,

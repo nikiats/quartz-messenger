@@ -13,7 +13,7 @@ import (
 
 // Maintainer используется для поддержки актуального состояния
 // связей между пользователями и шлюзами.
-// Необходимо для ситуаций, когда шлюз упал и не
+// Необходим для ситуаций, когда шлюз упал и не
 // удалил записи о подключенных пользователях.
 type Maintainer struct {
 	rdb                *redis.Client
@@ -21,8 +21,9 @@ type Maintainer struct {
 	gatewayPresenceTTL time.Duration
 }
 
-// NewMaintainer создает объект *Maintainer
+// NewMaintainer создает объект presence.Maintainer
 // для обслуживания данных о шлюзах и пользователях.
+// Выполнение Maintainer необходимо для поддержки актуальности данных в Redis.
 func NewMaintainer(gatewayID uuid.UUID, rdb *redis.Client, gatewayPresenceTTL time.Duration) *Maintainer {
 	return &Maintainer{
 		gatewayID:          gatewayID,
@@ -33,8 +34,9 @@ func NewMaintainer(gatewayID uuid.UUID, rdb *redis.Client, gatewayPresenceTTL ti
 
 // Start запускает периодические попытки выполнить обслуживание
 // данных о шлюзах и пользователях.
+// Если шлюз-maintainer уже есть, не выполняет действий по обслуживанию.
 // Сразу возвращает управление.
-// Остановка выполняется путем отмены ctx.
+// Остановка выполняется путем отмены контекста.
 func (m *Maintainer) Start(ctx context.Context) {
 	ticker := time.NewTicker(m.gatewayPresenceTTL / 3)
 	defer ticker.Stop()

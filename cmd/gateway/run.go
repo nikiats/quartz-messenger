@@ -13,10 +13,9 @@ import (
 	"quartz/internal/gateway/config"
 	"quartz/internal/gateway/messenger"
 	"quartz/internal/gateway/presence"
-	"quartz/internal/gateway/registry"
+	"quartz/internal/gateway/service"
 	ns "quartz/internal/gateway/transport/nats"
 	"quartz/internal/gateway/transport/ws"
-	"quartz/internal/gateway/usecase"
 	"syscall"
 	"time"
 
@@ -55,7 +54,7 @@ func run(cfg config.Config) error {
 	defer rdb.Close()
 
 	// бизнес логика: хаб, аутентификация и клиент к сервису мессенджера
-	hub := usecase.NewHub(registry.New(), presence.New(rdb, gatewayID))
+	hub := service.NewGateway(presence.New(rdb, gatewayID))
 	authentication := auth.NewAuthentication(rdb, token.NewVerifier(cfg.JWTSecret))
 	messengerClient := messenger.NewClient(nc)
 
@@ -126,7 +125,7 @@ func newWSServer(
 	cfg config.Config,
 	authentication *auth.Authentication,
 	messengerClient *messenger.Client,
-	hub *usecase.Hub,
+	hub *service.Gateway,
 ) *http.Server {
 	public := http.NewServeMux()
 	public.Handle("GET /ws", ws.NewHandler(authentication, messengerClient, hub, cfg.OriginPatterns))
@@ -139,7 +138,7 @@ func newWSServer(
 
 // shutdown выполняет корректное завершение работы:
 // перестает принимать соединения и очищает данные о соединениях.
-func shutdown(server *http.Server, hub *usecase.Hub, cause error) error {
+func shutdown(server *http.Server, hub *service.Gateway, cause error) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 

@@ -1,4 +1,4 @@
-package usecase
+package service
 
 // IDGenerator описывает генератор уникальных ID сообщений.
 // Generate должен гарантированно давать уникальное значение,

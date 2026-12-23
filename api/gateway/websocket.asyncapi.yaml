@@ -1,36 +1,63 @@
-asyncapi: 2.6.0
+asyncapi: 3.0.0
 info:
   title: WebSocket шлюз
   version: 1.0.0
   description: Взаимодействие клиента с шлюзом соединений мессенджера. Назначение - передача сообщений. Остальные события в рамках текущей реализации должны быть получены через запросы напрямую к сервису мессенджера.
-
-tags:
-  - name: "Служебные"
-  - name: "Авторизация"
-  - name: "Сообщения"
+  tags:
+    - name: "Служебные"
+    - name: "Авторизация"
+    - name: "Сообщения"
+    - name: "События"
 
 channels:
-  /ws:
+  websocket:
+    address: /ws
     description: WebSocket путь в шлюзе соединений.
-    publish:
-      operationId: sendFromUser
-      description: Сообщения от клиента к серверу.
-      message:
-        oneOf:
-          - $ref: '#/components/messages/Ping'
-          - $ref: '#/components/messages/Authorize'
-          - $ref: '#/components/messages/SendMessage'
-    subscribe:
-      operationId: receiveFromServer
-      description: Сообщения от сервера к клиенту.
-      message:
-        oneOf:
-          - $ref: '#/components/messages/Pong'
-          - $ref: '#/components/messages/AuthorizeResponse'
-          - $ref: '#/components/messages/SendMessageResponse'
-          - $ref: '#/components/messages/ReceiveMessage'
-          - $ref: '#/components/messages/RequireAuthorize'
-          - $ref: '#/components/messages/Error'
+    messages:
+      Ping:
+        $ref: '#/components/messages/Ping'
+      Authorize:
+        $ref: '#/components/messages/Authorize'
+      SendMessage:
+        $ref: '#/components/messages/SendMessage'
+      ObserveEntities:
+        $ref: '#/components/messages/ObserveEntities'
+      Pong:
+        $ref: '#/components/messages/Pong'
+      AuthorizeResponse:
+        $ref: '#/components/messages/AuthorizeResponse'
+      SendMessageResponse:
+        $ref: '#/components/messages/SendMessageResponse'
+      ReceiveMessage:
+        $ref: '#/components/messages/ReceiveMessage'
+      RequireAuthorize:
+        $ref: '#/components/messages/RequireAuthorize'
+      Error:
+        $ref: '#/components/messages/Error'
+
+operations:
+  sendFromUser:
+    action: receive
+    description: Сообщения от клиента к серверу.
+    channel:
+      $ref: '#/channels/websocket'
+    messages:
+      - $ref: '#/channels/websocket/messages/Ping'
+      - $ref: '#/channels/websocket/messages/Authorize'
+      - $ref: '#/channels/websocket/messages/SendMessage'
+      - $ref: '#/channels/websocket/messages/ObserveEntities'
+  receiveFromServer:
+    action: send
+    description: Сообщения от сервера к клиенту.
+    channel:
+      $ref: '#/channels/websocket'
+    messages:
+      - $ref: '#/channels/websocket/messages/Pong'
+      - $ref: '#/channels/websocket/messages/AuthorizeResponse'
+      - $ref: '#/channels/websocket/messages/SendMessageResponse'
+      - $ref: '#/channels/websocket/messages/ReceiveMessage'
+      - $ref: '#/channels/websocket/messages/RequireAuthorize'
+      - $ref: '#/channels/websocket/messages/Error'
 
 components:
   messages:
@@ -105,9 +132,25 @@ components:
       name: receiveMessage
       description: Доставка входящего сообщения.
       tags:
-        - name: "Сообщения"
+        - name: "События"
       payload:
         $ref: "#/components/schemas/ReceiveMessagePayload"
+
+    ObserveEntities:
+      name: observeEntities
+      description: Подписка на события со связанными сущностями.
+      tags:
+        - name: "События"
+      payload:
+        $ref: "#/components/schemas/ObservedEntities"
+    
+    EntityEvent:
+      name: entityEvent
+      description: Событие, связанное с некоторой обозреваемой сущностью
+      tags:
+        - name: "События"
+      payload:
+        $ref: "#/components/schemas/EntityEvent"
 
   schemas:
     ErrorBody:
@@ -271,3 +314,31 @@ components:
           minLength: 1
           maxLength: 1000
           description: Текст сообщения.
+    
+    ObservedEntities:
+      type: object
+      description: Набор обозреваемых пользователем сущностей.
+      properties:
+        users:
+          type: array
+          items:
+            type: string
+            format: uuid
+        chats:
+          type: array
+          items:
+            type: string
+            format: uuid
+    
+    EntityEvent:
+      type: object
+      description: Событие с обозреваемой сущностью.
+      properties:
+        entityType:
+          type: string
+          enum:
+            - chat
+            - user
+        data:
+          type: object
+

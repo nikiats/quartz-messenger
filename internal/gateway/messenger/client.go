@@ -17,16 +17,22 @@ const requestTimeout = 10 * time.Second
 
 var ErrSendFailed = errors.New("message send failed")
 
+// Client представляет собой клиент для взаимодействия с сервисом мессенджера.
+// Предоставляет метод отправки сообщения пользователем.
+// Работает через NATS.
 type Client struct {
 	nc *nats.Conn
 }
 
+// NewClient создает клиента для взаимодействия с сервисом мессенджера.
 func NewClient(natsConnection *nats.Conn) *Client {
 	return &Client{
 		nc: natsConnection,
 	}
 }
 
+// SendMessage выполняет отправку сообщения пользователем в заданный чат.
+// Данные сообщения принимает в request.
 func (c *Client) SendMessage(ctx context.Context, request bus.SendMessageRequest) (bus.SendMessageResponse, error) {
 	data, err := json.Marshal(request)
 	if err != nil {

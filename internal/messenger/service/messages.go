@@ -1,4 +1,4 @@
-package usecase
+package service
 
 import (
 	"context"
@@ -19,7 +19,7 @@ type Messages struct {
 	indexer     MessageIndex
 }
 
-// NewMessages создает usecase.Messages для работы с сообщениями.
+// NewMessages создает service.Messages для работы с сообщениями.
 //   - r: хранилище не административных сущностей;
 //   - gateway: клиент к шлюзам;
 //   - idempotency: получение идемпотентных ID;

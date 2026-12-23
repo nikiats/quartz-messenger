@@ -90,6 +90,8 @@ type requireAuthorize struct {
 	base
 }
 
+// parseRequest из сериализованного сообщения получает объект
+// сообщения пользователя шлюзу.
 func parseRequest(data []byte) (any, error) {
 	var head base
 	if err := json.Unmarshal(data, &head); err != nil {
@@ -121,6 +123,8 @@ func decode[T any](data []byte) (T, error) {
 	return request, nil
 }
 
+// validateSendMessageRequest выполняет структурную валидацию
+// запроса на отправку сообщения перед передачей в сервис мессенджера.
 func validateSendMessageRequest(request sendMessageRequest) error {
 	if request.ClientMessageID == uuid.Nil {
 		return errors.New("clientMessageId is required")

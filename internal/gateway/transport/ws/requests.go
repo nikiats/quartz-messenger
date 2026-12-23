@@ -18,12 +18,12 @@ var (
 	errUnknownRequest        = errors.New("unknown request")
 )
 
+// handle выполняет обработку WebSocket сообщения от пользователя.
+// Перед обработкой проверяет, является ли пользователь авторизованным, если это требуется.
+// Для некорректных данных отправляет сообщение об ошибке.
 func (s *clientSession) handle(ctx context.Context, data []byte) error {
 	request, err := parseRequest(data)
 	if err != nil {
-		if !s.isAuthorized() {
-			return errAuthorizationRequired
-		}
 		return s.send(ctx, errorResponse{
 			base:  base{methodError},
 			Error: errorStruct{Code: codeInvalidPayload, Message: err.Error()},
@@ -46,6 +46,9 @@ func (s *clientSession) handle(ctx context.Context, data []byte) error {
 	}
 }
 
+// handleAuthorize обрабатывает сообщение с токеном авторизации.
+// При успехе, соединение считается авторизованным и запускается таймер истечения сессии.
+// В случае неудачи, пользователь получает соответствующее сообщение.
 func (s *clientSession) handleAuthorize(ctx context.Context, request authorizeRequest) error {
 	claims, err := s.auth.AuthenticateToken(ctx, request.Token)
 	if err != nil {
@@ -70,6 +73,7 @@ func (s *clientSession) handleAuthorize(ctx context.Context, request authorizeRe
 	})
 }
 
+// connect добавляет соединение в реестр соединений, проверяя сессию с данными из claims.
 func (s *clientSession) connect(ctx context.Context, claims token.Claims) error {
 	s.userID = claims.UserID
 	s.sessionID = claims.SessionID
@@ -89,6 +93,7 @@ func (s *clientSession) connect(ctx context.Context, claims token.Claims) error 
 	return nil
 }
 
+// rejectAuthorize отправляет пользователю сообщение об ошибке авторизации.
 func (s *clientSession) rejectAuthorize(ctx context.Context, err error) error {
 	response := authorizeResponse{
 		base:  base{methodAuthorizeResponse},
@@ -101,6 +106,8 @@ func (s *clientSession) rejectAuthorize(ctx context.Context, err error) error {
 	return errAuthorizationRejected
 }
 
+// handleSendMessage обрабатывает запрос пользователя на отправку сообщения.
+// Передает запрос на обработку в сервис мессенджера и возвращает ответ пользователю сообщением.
 func (s *clientSession) handleSendMessage(ctx context.Context, request sendMessageRequest) error {
 	sent, err := s.messenger.SendMessage(ctx, bus.SendMessageRequest{
 		ChatID:          request.ChatID,
@@ -129,6 +136,7 @@ func (s *clientSession) handleSendMessage(ctx context.Context, request sendMessa
 	return s.send(ctx, response)
 }
 
+// authorizeError создает структуру ошибки для ошибки авторизации.
 func authorizeError(err error) *errorStruct {
 	switch {
 	case errors.Is(err, token.ErrInvalid), errors.Is(err, token.ErrExpired), errors.Is(err, auth.ErrRevoked):
@@ -140,6 +148,8 @@ func authorizeError(err error) *errorStruct {
 	}
 }
 
+// internalError создает структуру ошибки, скрывающую реальную ошибку
+// и выполняет логгирование.
 func internalError(err error) *errorStruct {
 	slog.Error("websocket request failed", "error", err)
 	return &errorStruct{Code: codeInternal, Message: "internal error"}

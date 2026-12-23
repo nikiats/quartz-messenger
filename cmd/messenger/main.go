@@ -24,9 +24,9 @@ import (
 	"quartz/internal/messenger/repository/opensearch"
 	"quartz/internal/messenger/repository/postgres"
 	redisrepository "quartz/internal/messenger/repository/redis"
+	"quartz/internal/messenger/service"
 	public "quartz/internal/messenger/transport/http"
 	natstransport "quartz/internal/messenger/transport/nats"
-	"quartz/internal/messenger/usecase"
 
 	"github.com/alexedwards/argon2id"
 	"github.com/nats-io/nats.go"
@@ -102,7 +102,7 @@ func run() error {
 
 	verifier := token.NewVerifier(cfg.JWTSecret)
 
-	sessions := usecase.NewSessions(
+	sessions := service.NewSessions(
 		sessionRepository,
 		userRepository,
 		gatewayClient,
@@ -113,10 +113,10 @@ func run() error {
 		cfg.RefreshTTL,
 	)
 	passwordParams := argon2id.Params(cfg.Argon2)
-	users := usecase.NewUsers(userRepository, &passwordParams)
-	chats := usecase.NewChats(messengerRepository, userRepository, idempotencyRepository, ids)
+	users := service.NewUsers(userRepository, &passwordParams)
+	chats := service.NewChats(messengerRepository, userRepository, idempotencyRepository, ids)
 
-	messages := usecase.NewMessages(messengerRepository, gatewayClient, idempotencyRepository, ids, index)
+	messages := service.NewMessages(messengerRepository, gatewayClient, idempotencyRepository, ids, index)
 
 	errs := make(chan error, 1)
 

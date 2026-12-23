@@ -1,3 +1,4 @@
+// nats содержит объект Subscriber для подписки на события из NATS.
 package nats
 
 import (
@@ -8,21 +9,26 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"quartz/internal/api/bus"
-	"quartz/internal/gateway/usecase"
+	"quartz/internal/gateway/service"
 )
 
+// Subscriber получает сообщения из NATS и вызывает
+// соответствующие хендлеры service.Hub.
 type Subscriber struct {
 	nc  *nats.Conn
-	hub *usecase.Hub
+	hub *service.Gateway
 }
 
-func NewSubscriber(nc *nats.Conn, hub *usecase.Hub) *Subscriber {
+// NewSubscriber создает подписчика на события NATS,
+// требующие действий со стороны шлюза.
+func NewSubscriber(nc *nats.Conn, hub *service.Gateway) *Subscriber {
 	return &Subscriber{
 		nc:  nc,
 		hub: hub,
 	}
 }
 
+// Start запускает подписку на события NATS и сразу возвращает управление.
 func (s *Subscriber) Start(gatewayID uuid.UUID) error {
 	if _, err := s.nc.Subscribe(bus.SubjectSessionRevoked, s.handleSessionRevoked); err != nil {
 		return err
@@ -32,6 +38,7 @@ func (s *Subscriber) Start(gatewayID uuid.UUID) error {
 	return err
 }
 
+// handleSessionRevoked обрабатывает событие отзыва сессии.
 func (s *Subscriber) handleSessionRevoked(msg *nats.Msg) {
 	var event bus.SessionRevokedEvent
 	if err := json.Unmarshal(msg.Data, &event); err != nil {
@@ -42,6 +49,7 @@ func (s *Subscriber) handleSessionRevoked(msg *nats.Msg) {
 	s.hub.CloseSession(event.SessionID)
 }
 
+// handleDeliver обрабатывает событие поступления сообщения.
 func (s *Subscriber) handleDeliver(msg *nats.Msg) {
 	for _, recipient := range msg.Header.Values(bus.HeaderRecipient) {
 		userID, err := uuid.Parse(recipient)
